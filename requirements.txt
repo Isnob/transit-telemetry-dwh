@@ -1,0 +1,4 @@
+httpx
+gtfs-realtime-bindings
+psycopg[binary]
+confluent-kafka

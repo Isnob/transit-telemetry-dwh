@@ -1,0 +1,9 @@
+.venv
+.ruff_cache
+__pycache__
+data
+output
+docs
+sql
+.git
+.DS_Store

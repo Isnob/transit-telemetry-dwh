@@ -1,0 +1,144 @@
+-- Аналитические витрины (VIEW) поверх fct_stop_arrivals.
+
+-- 1. Фактические интервалы между автобусами на каждой остановке и сравнение с планом
+DROP VIEW IF EXISTS mart_headways;
+CREATE VIEW mart_headways AS
+WITH ordered_arrivals AS (
+    SELECT
+        a.route_id,
+        r.route_short_name,
+        a.direction_id,
+        a.stop_id,
+        s.stop_name,
+        a.vehicle_id,
+        a.arrival_ts,
+        LAG(a.arrival_ts) OVER (
+            PARTITION BY a.route_id, a.direction_id, a.stop_id
+            ORDER BY a.arrival_ts
+        ) AS prev_arrival_ts,
+        LAG(a.vehicle_id) OVER (
+            PARTITION BY a.route_id, a.direction_id, a.stop_id
+            ORDER BY a.arrival_ts
+        ) AS prev_vehicle_id
+    FROM fct_stop_arrivals a
+    JOIN stops s ON s.stop_id = a.stop_id
+    LEFT JOIN routes r ON r.route_id = a.route_id
+),
+with_plan AS (
+    SELECT
+        oa.route_id,
+        oa.route_short_name,
+        oa.direction_id,
+        oa.stop_id,
+        oa.stop_name,
+        oa.vehicle_id,
+        oa.prev_vehicle_id,
+        oa.arrival_ts,
+        to_timestamp(oa.arrival_ts) AT TIME ZONE 'Europe/Moscow' AS arrival_msk,
+        (oa.arrival_ts - oa.prev_arrival_ts) AS actual_headway_sec,
+        ROUND((oa.arrival_ts - oa.prev_arrival_ts) / 60.0, 1) AS actual_headway_min,
+        p.scheduled_headway_sec
+    FROM ordered_arrivals oa
+    LEFT JOIN LATERAL (
+        SELECT ROUND(AVG(hp.scheduled_headway_sec))::INTEGER AS scheduled_headway_sec
+        FROM route_headways_plan hp
+        WHERE hp.route_id = oa.route_id
+          AND hp.direction_id = oa.direction_id
+          AND to_char(to_timestamp(oa.arrival_ts) AT TIME ZONE 'Europe/Moscow', 'HH24:MI:SS') >= hp.start_time
+          AND to_char(to_timestamp(oa.arrival_ts) AT TIME ZONE 'Europe/Moscow', 'HH24:MI:SS') < hp.end_time
+    ) p ON TRUE
+    WHERE oa.prev_arrival_ts IS NOT NULL
+)
+SELECT
+    route_id,
+    route_short_name,
+    direction_id,
+    stop_id,
+    stop_name,
+    vehicle_id,
+    prev_vehicle_id,
+    arrival_ts,
+    arrival_msk,
+    actual_headway_sec,
+    actual_headway_min,
+    scheduled_headway_sec,
+    ROUND(scheduled_headway_sec / 60.0, 1) AS scheduled_headway_min,
+    CASE
+        WHEN scheduled_headway_sec IS NOT NULL
+            THEN actual_headway_sec < 0.5 * scheduled_headway_sec
+        ELSE actual_headway_sec <= 180
+    END AS is_bunched,
+    (
+        scheduled_headway_sec IS NOT NULL
+        AND actual_headway_sec > 1.5 * scheduled_headway_sec
+        AND actual_headway_sec <= 5400
+    ) AS is_gap
+FROM with_plan;
+
+
+-- 2. Узкие перегоны (медианное время и скорость между соседними остановками)
+CREATE OR REPLACE VIEW mart_bottleneck_segments AS
+WITH main_tracks AS (
+    SELECT DISTINCT ON (route_id, direction_id)
+        route_id,
+        direction_id,
+        shape_id,
+        length_m
+    FROM route_tracks
+    ORDER BY route_id, direction_id, length_m DESC
+),
+trip_stops AS (
+    SELECT
+        a.trip_id,
+        a.route_id,
+        a.direction_id,
+        a.stop_id,
+        a.arrival_ts,
+        rs.stop_pos,
+        mt.length_m
+    FROM fct_stop_arrivals a
+    JOIN main_tracks mt
+        ON mt.route_id = a.route_id
+       AND mt.direction_id = a.direction_id
+    JOIN route_stops rs
+        ON rs.route_id = a.route_id
+       AND rs.direction_id = a.direction_id
+       AND rs.shape_id = mt.shape_id
+       AND rs.stop_id = a.stop_id
+),
+segments AS (
+    SELECT
+        route_id,
+        direction_id,
+        LAG(stop_id) OVER (PARTITION BY trip_id ORDER BY stop_pos) AS from_stop_id,
+        stop_id AS to_stop_id,
+        (stop_pos - LAG(stop_pos) OVER (PARTITION BY trip_id ORDER BY stop_pos)) * length_m AS dist_m,
+        arrival_ts - LAG(arrival_ts) OVER (PARTITION BY trip_id ORDER BY stop_pos) AS travel_sec
+    FROM trip_stops
+)
+SELECT
+    seg.route_id,
+    r.route_short_name,
+    seg.direction_id,
+    seg.from_stop_id,
+    s_from.stop_name AS from_stop_name,
+    seg.to_stop_id,
+    s_to.stop_name AS to_stop_name,
+    COUNT(*) AS trips_cnt,
+    ROUND(AVG(seg.dist_m)::numeric, 0) AS dist_m,
+    ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY seg.travel_sec)::numeric, 0) AS median_travel_sec,
+    ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY (seg.dist_m / seg.travel_sec) * 3.6)::numeric, 1) AS median_speed_kmh
+FROM segments seg
+JOIN stops s_from ON s_from.stop_id = seg.from_stop_id
+JOIN stops s_to ON s_to.stop_id = seg.to_stop_id
+LEFT JOIN routes r ON r.route_id = seg.route_id
+WHERE seg.dist_m >= 50
+  AND seg.travel_sec > 0
+GROUP BY
+    seg.route_id,
+    r.route_short_name,
+    seg.direction_id,
+    seg.from_stop_id,
+    s_from.stop_name,
+    seg.to_stop_id,
+    s_to.stop_name;

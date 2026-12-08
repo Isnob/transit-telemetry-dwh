@@ -1,0 +1,88 @@
+import json
+
+import psycopg
+from confluent_kafka import Consumer, KafkaException
+
+from src.config import DB_PARAMS, KAFKA_BOOTSTRAP_SERVERS, KAFKA_TOPIC_POSITIONS
+
+GROUP_ID = "pg-vehicle-positions-writer"
+BATCH_SIZE = 500
+BATCH_TIMEOUT_SEC = 2.0
+
+INSERT_SQL = """
+INSERT INTO vehicle_positions (
+    vehicle_id, route_id, trip_id, lat, lon, speed, event_ts, geom
+)
+VALUES (
+    %s, %s, %s, %s, %s, %s, %s,
+    ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography
+)
+"""
+
+
+def parse_message(raw_value: bytes) -> tuple | None:
+    """Превращает JSON-сообщение из Kafka в кортеж для вставки в vehicle_positions."""
+    try:
+        data = json.loads(raw_value.decode("utf-8"))
+        lat = float(data["lat"])
+        lon = float(data["lon"])
+        return (
+            data["vehicle_id"],
+            data["route_id"],
+            data.get("trip_id"),
+            lat,
+            lon,
+            data.get("speed"),
+            int(data["event_ts"]),
+            lon,
+            lat,
+        )
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def main() -> None:
+    """Читает батчи из Kafka, пишет в PostgreSQL и коммитит offset только после успеха."""
+    consumer = Consumer(
+        {
+            "bootstrap.servers": KAFKA_BOOTSTRAP_SERVERS,
+            "group.id": GROUP_ID,
+            "auto.offset.reset": "earliest",
+            "enable.auto.commit": False,
+        }
+    )
+    consumer.subscribe([KAFKA_TOPIC_POSITIONS])
+    print(f"Subscribed to {KAFKA_TOPIC_POSITIONS} as {GROUP_ID}")
+
+    try:
+        while True:
+            messages = consumer.consume(num_messages=BATCH_SIZE, timeout=BATCH_TIMEOUT_SEC)
+            if not messages:
+                continue
+
+            rows = []
+            for msg in messages:
+                if msg.error():
+                    print(f"Kafka message error: {msg.error()}")
+                    continue
+                row = parse_message(msg.value())
+                if row is not None:
+                    rows.append(row)
+
+            if rows:
+                try:
+                    with psycopg.connect(**DB_PARAMS) as conn, conn.cursor() as cur:
+                        cur.executemany(INSERT_SQL, rows)
+                    consumer.commit(asynchronous=False)
+                    print(f"Inserted {len(rows)} rows into vehicle_positions")
+                except (psycopg.Error, KafkaException) as exc:
+                    print(f"Error writing batch / committing offset: {exc}")
+    except KeyboardInterrupt:
+        print("\nStopped")
+    finally:
+        consumer.close()
+
+
+if __name__ == "__main__":
+    main()
+

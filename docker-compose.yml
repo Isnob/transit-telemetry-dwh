@@ -20,9 +20,28 @@ services:
   collector:
     build: .
     container_name: transit_collector
+    profiles: ["ingest"]
     restart: unless-stopped
+    command: ["python", "-u", "-m", "src.ingestion.produce_vehicles"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_TOPIC_POSITIONS: ${KAFKA_TOPIC_POSITIONS:-transit.gtfs_rt.vehicle_positions}
+      KAFKA_TOPIC_DLQ: ${KAFKA_TOPIC_DLQ:-transit.gtfs_rt.dlq}
+    mem_limit: 256m
+
+  consumer:
+    build: .
+    container_name: transit_consumer
+    profiles: ["ingest"]
+    restart: unless-stopped
+    command: ["python", "-u", "-m", "src.ingestion.consume_vehicles"]
     depends_on:
       postgres:
+        condition: service_healthy
+      kafka:
         condition: service_healthy
     environment:
       POSTGRES_HOST: postgres
@@ -30,6 +49,9 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-transit}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-transit}
       POSTGRES_DB: ${POSTGRES_DB:-transit_dwh}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_TOPIC_POSITIONS: ${KAFKA_TOPIC_POSITIONS:-transit.gtfs_rt.vehicle_positions}
+    mem_limit: 256m
 
   kafka:
     image: apache/kafka:3.9.0

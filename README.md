@@ -69,10 +69,15 @@ docker exec -i transit_postgres psql -U transit -d transit_dwh < sql/03_marts.sq
 
 .venv/bin/python -m src.ingestion.produce_vehicles   # терминал 1
 .venv/bin/python -m src.ingestion.consume_vehicles   # терминал 2
+# либо в контейнерах (профиль ingest):
+# docker compose --profile ingest up -d --build
 
 .venv/bin/python -m src.processing.detect_trips
 .venv/bin/python -m src.processing.detect_arrivals
 .venv/bin/python -m src.analytics.build_map
+
+# unit-тесты:
+.venv/bin/python -m pytest -v
 ```
 
 ---
@@ -80,12 +85,10 @@ docker exec -i transit_postgres psql -U transit -d transit_dwh < sql/03_marts.sq
 ## 3. Что осталось
 
 ### Контейнеризация и Ingestion
-- Добавить `healthcheck` для `kafka` в `docker-compose.yml`, перевести `collector` на работу с Kafka и добавить сервис `consumer` (разбить сервисы на `profiles` под бюджет Mac 16 GB RAM).
 - Вынести параметры источников в декларативный `config/cities.yaml` и подключить второй город (Тампере / Прага).
 
 ### Обработка и качество данных
 - Обработка неполных рейсов (`partial_start`, `incomplete_gap`), чтобы обрывы на середине маршрута не завышали `actual_headway_sec`.
-- Unit-тесты (`pytest`) на `DirectionTracker`, `validate_ping`, `parse_message` и `interpolate_arrivals`.
 
 ### Lakehouse, DWH и Оркестрация (целевая архитектура в [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md))
 - **Lakehouse:** `MinIO + Apache Iceberg + PySpark` (`availableNow=True`) для слоёв Bronze / Silver.

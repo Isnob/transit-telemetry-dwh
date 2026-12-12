@@ -24,30 +24,62 @@ WITH ordered_arrivals AS (
     JOIN stops s ON s.stop_id = a.stop_id
     LEFT JOIN routes r ON r.route_id = a.route_id
 ),
+arrivals_prepared AS (
+    SELECT
+        oa.*,
+        to_timestamp(oa.arrival_ts) AT TIME ZONE 'Europe/Moscow' AS arrival_msk,
+        to_char(to_timestamp(oa.arrival_ts) AT TIME ZONE 'Europe/Moscow', 'YYYYMMDD') AS arr_date,
+        to_char(to_timestamp(oa.arrival_ts) AT TIME ZONE 'Europe/Moscow', 'HH24:MI:SS') AS arr_time,
+        EXTRACT(ISODOW FROM (to_timestamp(oa.arrival_ts) AT TIME ZONE 'Europe/Moscow'))::INTEGER AS arr_dow
+    FROM ordered_arrivals oa
+    WHERE oa.prev_arrival_ts IS NOT NULL
+),
 with_plan AS (
     SELECT
-        oa.route_id,
-        oa.route_short_name,
-        oa.direction_id,
-        oa.stop_id,
-        oa.stop_name,
-        oa.vehicle_id,
-        oa.prev_vehicle_id,
-        oa.arrival_ts,
-        to_timestamp(oa.arrival_ts) AT TIME ZONE 'Europe/Moscow' AS arrival_msk,
-        (oa.arrival_ts - oa.prev_arrival_ts) AS actual_headway_sec,
-        ROUND((oa.arrival_ts - oa.prev_arrival_ts) / 60.0, 1) AS actual_headway_min,
+        ap.route_id,
+        ap.route_short_name,
+        ap.direction_id,
+        ap.stop_id,
+        ap.stop_name,
+        ap.vehicle_id,
+        ap.prev_vehicle_id,
+        ap.arrival_ts,
+        ap.arrival_msk,
+        (ap.arrival_ts - ap.prev_arrival_ts) AS actual_headway_sec,
+        ROUND((ap.arrival_ts - ap.prev_arrival_ts) / 60.0, 1) AS actual_headway_min,
         p.scheduled_headway_sec
-    FROM ordered_arrivals oa
+    FROM arrivals_prepared ap
     LEFT JOIN LATERAL (
         SELECT ROUND(AVG(hp.scheduled_headway_sec))::INTEGER AS scheduled_headway_sec
         FROM route_headways_plan hp
-        WHERE hp.route_id = oa.route_id
-          AND hp.direction_id = oa.direction_id
-          AND to_char(to_timestamp(oa.arrival_ts) AT TIME ZONE 'Europe/Moscow', 'HH24:MI:SS') >= hp.start_time
-          AND to_char(to_timestamp(oa.arrival_ts) AT TIME ZONE 'Europe/Moscow', 'HH24:MI:SS') < hp.end_time
+        LEFT JOIN calendar c ON c.service_id = hp.service_id
+        LEFT JOIN calendar_dates cd
+               ON cd.service_id = hp.service_id
+              AND cd.date = ap.arr_date
+        WHERE hp.route_id = ap.route_id
+          AND hp.direction_id = ap.direction_id
+          AND ap.arr_time >= hp.start_time
+          AND ap.arr_time < hp.end_time
+          AND (
+              cd.exception_type = 1
+              OR (
+                  cd.exception_type IS DISTINCT FROM 2
+                  AND c.service_id IS NOT NULL
+                  AND ap.arr_date >= c.start_date
+                  -- В gtfs_spb end_date часто меньше start_date (например, 20191230), проверяем верхнюю границу только если она валидна
+                  AND (c.end_date < c.start_date OR ap.arr_date <= c.end_date)
+                  AND CASE ap.arr_dow
+                      WHEN 1 THEN c.monday
+                      WHEN 2 THEN c.tuesday
+                      WHEN 3 THEN c.wednesday
+                      WHEN 4 THEN c.thursday
+                      WHEN 5 THEN c.friday
+                      WHEN 6 THEN c.saturday
+                      WHEN 7 THEN c.sunday
+                  END = 1
+              )
+          )
     ) p ON TRUE
-    WHERE oa.prev_arrival_ts IS NOT NULL
 )
 SELECT
     route_id,

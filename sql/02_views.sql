@@ -68,18 +68,19 @@ ORDER BY rt.route_id, rt.direction_id, rt.shape_id, stop_pos;
 CREATE INDEX IF NOT EXISTS idx_route_stops_route_dir
     ON route_stops (route_id, direction_id, stop_pos);
 
--- 3. Плановые интервалы по времени суток (из GTFS frequencies)
+-- 3. Плановые интервалы по времени суток и режиму расписания (из GTFS frequencies)
 CREATE MATERIALIZED VIEW IF NOT EXISTS route_headways_plan AS
 SELECT
     t.route_id,
     t.direction_id,
+    t.service_id,
     f.start_time,
     f.end_time,
     ROUND(AVG(f.headway_secs))::INTEGER AS scheduled_headway_sec
 FROM frequencies f
 JOIN trips t ON t.trip_id = f.trip_id
 WHERE f.headway_secs > 0
-GROUP BY t.route_id, t.direction_id, f.start_time, f.end_time;
+GROUP BY t.route_id, t.direction_id, t.service_id, f.start_time, f.end_time;
 
 CREATE INDEX IF NOT EXISTS idx_route_headways_plan_route_dir
-    ON route_headways_plan (route_id, direction_id, start_time, end_time);
+    ON route_headways_plan (route_id, direction_id, service_id, start_time, end_time);

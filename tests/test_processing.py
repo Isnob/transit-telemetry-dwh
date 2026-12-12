@@ -10,6 +10,7 @@ from src.processing.detect_trips import DirectionTracker, min_trip_sec_for_lengt
 def _make_trip() -> TripRow:
     return TripRow(
         trip_id=1,
+        city_id="spb",
         route_id="1699",
         vehicle_id="v1",
         direction_id=0,
@@ -94,9 +95,9 @@ class TestInterpolateArrivals:
         arrivals = interpolate_arrivals(trip, pings, stops)
 
         assert arrivals == [
-            StopArrival(1, "1699", 0, "v1", "s1", 1050),
-            StopArrival(1, "1699", 0, "v1", "s2", 1150),
-            StopArrival(1, "1699", 0, "v1", "s3", 1200),
+            StopArrival("spb", 1, "1699", 0, "v1", "s1", 1050),
+            StopArrival("spb", 1, "1699", 0, "v1", "s2", 1150),
+            StopArrival("spb", 1, "1699", 0, "v1", "s3", 1200),
         ]
 
     def test_skips_stops_before_first_ping(self):
@@ -116,7 +117,7 @@ class TestInterpolateArrivals:
 
         arrivals = interpolate_arrivals(trip, pings, stops)
 
-        assert arrivals == [StopArrival(1, "1699", 0, "v1", "s1", 1050)]
+        assert arrivals == [StopArrival("spb", 1, "1699", 0, "v1", "s1", 1050)]
 
     def test_edge_cases_return_empty(self):
         trip = _make_trip()

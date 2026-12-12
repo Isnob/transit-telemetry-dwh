@@ -1,8 +1,11 @@
 import os
+from dataclasses import dataclass, field
 from pathlib import Path
 
+import yaml
+
 BASE_DIR = Path(__file__).resolve().parent.parent
-CA_FILE = BASE_DIR / "certs" / "Russian_Trusted_CA.pem"
+CITIES_CONFIG_FILE = BASE_DIR / "config" / "cities.yaml"
 
 DB_PARAMS = {
     "host": os.environ.get("POSTGRES_HOST", "localhost"),
@@ -15,3 +18,44 @@ DB_PARAMS = {
 KAFKA_BOOTSTRAP_SERVERS = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
 KAFKA_TOPIC_POSITIONS = os.environ.get("KAFKA_TOPIC_POSITIONS", "transit.gtfs_rt.vehicle_positions")
 KAFKA_TOPIC_DLQ = os.environ.get("KAFKA_TOPIC_DLQ", "transit.gtfs_rt.dlq")
+
+
+@dataclass(frozen=True)
+class BoundingBox:
+    """Географические границы города для валидации координат."""
+
+    lat_min: float
+    lat_max: float
+    lon_min: float
+    lon_max: float
+
+
+@dataclass(frozen=True)
+class CityConfig:
+    """Конфигурация источника данных для одного города."""
+
+    city_id: str
+    gtfs_rt_url: str
+    timezone: str
+    bbox: BoundingBox
+    gtfs_rt_params: dict[str, str] = field(default_factory=dict)
+    gtfs_static_url: str | None = None
+    ca_file: Path | None = None
+
+
+def load_cities(path: Path = CITIES_CONFIG_FILE) -> dict[str, CityConfig]:
+    """Загружает конфигурацию всех городов из YAML с дефолтами для опциональных полей."""
+    raw_cities = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    cities: dict[str, CityConfig] = {}
+    for key, raw in raw_cities.items():
+        ca_rel = raw.get("ca_file")
+        cities[key] = CityConfig(
+            city_id=key,
+            gtfs_rt_url=raw["gtfs_rt_url"],
+            timezone=raw["timezone"],
+            bbox=BoundingBox(**raw["bbox"]),
+            gtfs_rt_params=dict(raw.get("gtfs_rt_params") or {}),
+            gtfs_static_url=raw.get("gtfs_static_url"),
+            ca_file=(BASE_DIR / ca_rel) if ca_rel else None,
+        )
+    return cities

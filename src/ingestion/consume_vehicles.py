@@ -11,10 +11,10 @@ BATCH_TIMEOUT_SEC = 2.0
 
 INSERT_SQL = """
 INSERT INTO vehicle_positions (
-    vehicle_id, route_id, trip_id, lat, lon, speed, event_ts, geom
+    city_id, vehicle_id, route_id, trip_id, lat, lon, speed, event_ts, geom
 )
 VALUES (
-    %s, %s, %s, %s, %s, %s, %s,
+    %s, %s, %s, %s, %s, %s, %s, %s,
     ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography
 )
 """
@@ -27,6 +27,7 @@ def parse_message(raw_value: bytes) -> tuple | None:
         lat = float(data["lat"])
         lon = float(data["lon"])
         return (
+            data.get("city_id") or "spb",
             data["vehicle_id"],
             data["route_id"],
             data.get("trip_id"),
@@ -85,4 +86,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

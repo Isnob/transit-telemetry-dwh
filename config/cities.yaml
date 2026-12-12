@@ -1,0 +1,23 @@
+spb:
+  gtfs_rt_url: https://transport.orgp.spb.ru/Portal/transport/internalapi/gtfs/realtime/vehicle
+  gtfs_rt_params:
+    bbox: "29.5,59.6,31.0,60.3"
+    transports: "bus,trolley,tram"
+  gtfs_static_url: https://transport.orgp.spb.ru/Portal/transport/internalapi/gtfs/feed.zip
+  timezone: Europe/Moscow
+  ca_file: certs/Russian_Trusted_CA.pem
+  bbox:
+    lat_min: 59.4
+    lat_max: 60.5
+    lon_min: 29.0
+    lon_max: 31.5
+
+tampere:
+  gtfs_rt_url: http://data.itsfactory.fi/journeys/api/1/gtfs-rt/vehicle-positions
+  gtfs_static_url: http://data.itsfactory.fi/journeys/files/gtfs/latest/gtfs_tampere.zip
+  timezone: Europe/Helsinki
+  bbox:
+    lat_min: 61.1
+    lat_max: 61.9
+    lon_min: 23.1
+    lon_max: 24.4

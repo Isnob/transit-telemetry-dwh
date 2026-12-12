@@ -31,11 +31,10 @@ flowchart TD
     TRIPS["src.processing.detect_trips (fct_trips)"]
     ARR["src.processing.detect_arrivals (fct_stop_arrivals)"]
     MARTS["SQL-витрины (03_marts.sql)"]
-    MAP["src.analytics.build_map (output/transit_map.html)"]
 
     RT --> PROD --> KAF --> CONS --> PG
     ST -->|"src.ingestion.gtfs_static"| PG
-    PG --> TRIPS --> ARR --> MARTS --> MAP
+    PG --> TRIPS --> ARR --> MARTS
 ```
 
 ### Реализованные компоненты
@@ -51,10 +50,9 @@ flowchart TD
   - `01_init.sql` — таблицы сырых данных, фактов (`fct_trips`, `fct_stop_arrivals`) и композитные B-tree индексы на `vehicle_positions`.
   - `02_views.sql` — `MATERIALIZED VIEW`: `route_tracks` (линии маршрутов + `GIST`-индекс), `route_stops` (позиции остановок `0.0..1.0`), `route_headways_plan` (плановые интервалы из `frequencies`).
   - `03_marts.sql` — `mart_headways` (фактический и плановый интервал, относительный `is_bunched` `< 0.5x` и `is_gap` `> 1.5x`) и `mart_bottleneck_segments` (медианное время и скорость на перегонах).
-- **Processing и аналитика (`src/processing/`, `src/analytics/`):**
+- **Processing (`src/processing/`):**
   - `detect_trips.py` — нарезка пингов на рейсы по всем маршрутам (включая кольцевые с одним `direction_id`), адаптивный порог длительности по длине трека, планарный фильтр `ST_DWithin(geom, ..., 0.0015)`, идемпотентная вставка `ON CONFLICT DO NOTHING`, флаги `--route` и `--since-hours`.
   - `detect_arrivals.py` — инкрементальная интерполяция прибытий на остановки для необработанных рейсов (`NOT EXISTS`).
-  - `build_map.py` — генератор автономной Leaflet-карты `output/transit_map.html` (4 слоя: пинги, интенсивность движения, средняя скорость, *bunching* по остановкам с реальной геометрией дорог через `ST_LineSubstring`).
 
 ### Быстрый запуск
 
@@ -74,7 +72,6 @@ docker exec -i transit_postgres psql -U transit -d transit_dwh < sql/03_marts.sq
 
 .venv/bin/python -m src.processing.detect_trips
 .venv/bin/python -m src.processing.detect_arrivals
-.venv/bin/python -m src.analytics.build_map
 
 # unit-тесты:
 .venv/bin/python -m pytest -v

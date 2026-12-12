@@ -1,10 +1,12 @@
 -- Аналитические витрины (VIEW) поверх fct_stop_arrivals.
 
--- 1. Фактические интервалы между автобусами на каждой остановке и сравнение с планом
+-- 1. Фактические интервалы между ТС на каждой остановке и сравнение с планом
 DROP VIEW IF EXISTS mart_headways;
 CREATE VIEW mart_headways AS
 WITH ordered_arrivals AS (
     SELECT
+        a.city_id,
+        COALESCE(ci.timezone, 'Europe/Moscow') AS timezone,
         a.route_id,
         r.route_short_name,
         a.direction_id,
@@ -13,29 +15,36 @@ WITH ordered_arrivals AS (
         a.vehicle_id,
         a.arrival_ts,
         LAG(a.arrival_ts) OVER (
-            PARTITION BY a.route_id, a.direction_id, a.stop_id
+            PARTITION BY a.city_id, a.route_id, a.direction_id, a.stop_id
             ORDER BY a.arrival_ts
         ) AS prev_arrival_ts,
         LAG(a.vehicle_id) OVER (
-            PARTITION BY a.route_id, a.direction_id, a.stop_id
+            PARTITION BY a.city_id, a.route_id, a.direction_id, a.stop_id
             ORDER BY a.arrival_ts
         ) AS prev_vehicle_id
     FROM fct_stop_arrivals a
-    JOIN stops s ON s.stop_id = a.stop_id
-    LEFT JOIN routes r ON r.route_id = a.route_id
+    JOIN stops s
+        ON s.city_id = a.city_id
+       AND s.stop_id = a.stop_id
+    LEFT JOIN routes r
+        ON r.city_id = a.city_id
+       AND r.route_id = a.route_id
+    LEFT JOIN cities ci
+        ON ci.city_id = a.city_id
 ),
 arrivals_prepared AS (
     SELECT
         oa.*,
-        to_timestamp(oa.arrival_ts) AT TIME ZONE 'Europe/Moscow' AS arrival_msk,
-        to_char(to_timestamp(oa.arrival_ts) AT TIME ZONE 'Europe/Moscow', 'YYYYMMDD') AS arr_date,
-        to_char(to_timestamp(oa.arrival_ts) AT TIME ZONE 'Europe/Moscow', 'HH24:MI:SS') AS arr_time,
-        EXTRACT(ISODOW FROM (to_timestamp(oa.arrival_ts) AT TIME ZONE 'Europe/Moscow'))::INTEGER AS arr_dow
+        to_timestamp(oa.arrival_ts) AT TIME ZONE oa.timezone AS arrival_local,
+        to_char(to_timestamp(oa.arrival_ts) AT TIME ZONE oa.timezone, 'YYYYMMDD') AS arr_date,
+        to_char(to_timestamp(oa.arrival_ts) AT TIME ZONE oa.timezone, 'HH24:MI:SS') AS arr_time,
+        EXTRACT(ISODOW FROM (to_timestamp(oa.arrival_ts) AT TIME ZONE oa.timezone))::INTEGER AS arr_dow
     FROM ordered_arrivals oa
     WHERE oa.prev_arrival_ts IS NOT NULL
 ),
 with_plan AS (
     SELECT
+        ap.city_id,
         ap.route_id,
         ap.route_short_name,
         ap.direction_id,
@@ -44,7 +53,7 @@ with_plan AS (
         ap.vehicle_id,
         ap.prev_vehicle_id,
         ap.arrival_ts,
-        ap.arrival_msk,
+        ap.arrival_local,
         (ap.arrival_ts - ap.prev_arrival_ts) AS actual_headway_sec,
         ROUND((ap.arrival_ts - ap.prev_arrival_ts) / 60.0, 1) AS actual_headway_min,
         p.scheduled_headway_sec
@@ -52,11 +61,15 @@ with_plan AS (
     LEFT JOIN LATERAL (
         SELECT ROUND(AVG(hp.scheduled_headway_sec))::INTEGER AS scheduled_headway_sec
         FROM route_headways_plan hp
-        LEFT JOIN calendar c ON c.service_id = hp.service_id
+        LEFT JOIN calendar c
+               ON c.city_id = hp.city_id
+              AND c.service_id = hp.service_id
         LEFT JOIN calendar_dates cd
-               ON cd.service_id = hp.service_id
+               ON cd.city_id = hp.city_id
+              AND cd.service_id = hp.service_id
               AND cd.date = ap.arr_date
-        WHERE hp.route_id = ap.route_id
+        WHERE hp.city_id = ap.city_id
+          AND hp.route_id = ap.route_id
           AND hp.direction_id = ap.direction_id
           AND ap.arr_time >= hp.start_time
           AND ap.arr_time < hp.end_time
@@ -82,6 +95,7 @@ with_plan AS (
     ) p ON TRUE
 )
 SELECT
+    city_id,
     route_id,
     route_short_name,
     direction_id,
@@ -90,7 +104,7 @@ SELECT
     vehicle_id,
     prev_vehicle_id,
     arrival_ts,
-    arrival_msk,
+    arrival_local,
     actual_headway_sec,
     actual_headway_min,
     scheduled_headway_sec,
@@ -111,16 +125,18 @@ FROM with_plan;
 -- 2. Узкие перегоны (медианное время и скорость между соседними остановками)
 CREATE OR REPLACE VIEW mart_bottleneck_segments AS
 WITH main_tracks AS (
-    SELECT DISTINCT ON (route_id, direction_id)
+    SELECT DISTINCT ON (city_id, route_id, direction_id)
+        city_id,
         route_id,
         direction_id,
         shape_id,
         length_m
     FROM route_tracks
-    ORDER BY route_id, direction_id, length_m DESC
+    ORDER BY city_id, route_id, direction_id, length_m DESC
 ),
 trip_stops AS (
     SELECT
+        a.city_id,
         a.trip_id,
         a.route_id,
         a.direction_id,
@@ -130,16 +146,19 @@ trip_stops AS (
         mt.length_m
     FROM fct_stop_arrivals a
     JOIN main_tracks mt
-        ON mt.route_id = a.route_id
+        ON mt.city_id = a.city_id
+       AND mt.route_id = a.route_id
        AND mt.direction_id = a.direction_id
     JOIN route_stops rs
-        ON rs.route_id = a.route_id
+        ON rs.city_id = a.city_id
+       AND rs.route_id = a.route_id
        AND rs.direction_id = a.direction_id
        AND rs.shape_id = mt.shape_id
        AND rs.stop_id = a.stop_id
 ),
 segments AS (
     SELECT
+        city_id,
         route_id,
         direction_id,
         LAG(stop_id) OVER (PARTITION BY trip_id ORDER BY stop_pos) AS from_stop_id,
@@ -149,6 +168,7 @@ segments AS (
     FROM trip_stops
 )
 SELECT
+    seg.city_id,
     seg.route_id,
     r.route_short_name,
     seg.direction_id,
@@ -161,12 +181,19 @@ SELECT
     ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY seg.travel_sec)::numeric, 0) AS median_travel_sec,
     ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY (seg.dist_m / seg.travel_sec) * 3.6)::numeric, 1) AS median_speed_kmh
 FROM segments seg
-JOIN stops s_from ON s_from.stop_id = seg.from_stop_id
-JOIN stops s_to ON s_to.stop_id = seg.to_stop_id
-LEFT JOIN routes r ON r.route_id = seg.route_id
+JOIN stops s_from
+    ON s_from.city_id = seg.city_id
+   AND s_from.stop_id = seg.from_stop_id
+JOIN stops s_to
+    ON s_to.city_id = seg.city_id
+   AND s_to.stop_id = seg.to_stop_id
+LEFT JOIN routes r
+    ON r.city_id = seg.city_id
+   AND r.route_id = seg.route_id
 WHERE seg.dist_m >= 50
   AND seg.travel_sec > 0
 GROUP BY
+    seg.city_id,
     seg.route_id,
     r.route_short_name,
     seg.direction_id,

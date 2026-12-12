@@ -1,6 +1,5 @@
 .venv/
 data/
-output/
 __pycache__/
 .ruff_cache/
 *.pyc

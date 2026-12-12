@@ -23,11 +23,14 @@ MAX_JUMP_SEC = 120          # Окно (2 мин), в котором скачо�
 MAX_DIST_DEG = 0.0015       # ~85-165 м от линии трека (в 18x быстрее geography)
 
 ACTIVE_ROUTES_SQL = """
-SELECT DISTINCT vp.route_id
+SELECT DISTINCT vp.city_id, vp.route_id
 FROM vehicle_positions vp
-JOIN route_tracks rt ON rt.route_id = vp.route_id
-WHERE (%s::bigint IS NULL OR vp.event_ts >= %s)
-ORDER BY vp.route_id
+JOIN route_tracks rt
+    ON rt.city_id = vp.city_id
+   AND rt.route_id = vp.route_id
+WHERE (%s::varchar IS NULL OR vp.route_id = %s)
+  AND (%s::bigint IS NULL OR vp.event_ts >= %s)
+ORDER BY vp.city_id, vp.route_id
 """
 
 QUERY_SQL = """
@@ -37,7 +40,7 @@ WITH tracks AS (
         geom,
         length_m
     FROM route_tracks
-    WHERE route_id = %s
+    WHERE city_id = %s AND route_id = %s
     ORDER BY direction_id, length_m DESC
 ),
 clean_pings AS (
@@ -46,7 +49,8 @@ clean_pings AS (
         event_ts,
         geom
     FROM vehicle_positions
-    WHERE route_id = %s
+    WHERE city_id = %s
+      AND route_id = %s
       AND vehicle_id IS NOT NULL
       AND event_ts IS NOT NULL
       AND (%s::bigint IS NULL OR event_ts >= %s)
@@ -66,17 +70,18 @@ ORDER BY c.vehicle_id, c.event_ts, t.direction_id
 
 INSERT_TRIP_SQL = """
 INSERT INTO fct_trips (
-    route_id, vehicle_id, direction_id, start_ts, end_ts, duration_sec
+    city_id, route_id, vehicle_id, direction_id, start_ts, end_ts, duration_sec
 )
-VALUES (%s, %s, %s, %s, %s, %s)
-ON CONFLICT (route_id, vehicle_id, direction_id, start_ts) DO NOTHING
+VALUES (%s, %s, %s, %s, %s, %s, %s)
+ON CONFLICT (city_id, route_id, vehicle_id, direction_id, start_ts) DO NOTHING
 """
 
 
 @dataclass(frozen=True)
 class Trip:
-    """Завершённый рейс одного автобуса от конечной А до конечной Б."""
+    """Завершённый рейс одного ТС от конечной А до конечной Б."""
 
+    city_id: str
     route_id: str
     vehicle_id: str
     direction_id: int
@@ -144,15 +149,20 @@ class DirectionTracker:
         return finished_trip
 
 
-def load_active_routes(conn: psycopg.Connection, since_ts: int | None = None) -> list[str]:
-    """Возвращает список маршрутов, по которым есть пинги и геометрия трека."""
+def load_active_routes(
+    conn: psycopg.Connection,
+    route_id: str | None = None,
+    since_ts: int | None = None,
+) -> list[tuple[str, str]]:
+    """Возвращает список (city_id, route_id), по которым есть пинги и геометрия трека."""
     with conn.cursor() as cur:
-        cur.execute(ACTIVE_ROUTES_SQL, (since_ts, since_ts))
-        return [str(row[0]) for row in cur.fetchall()]
+        cur.execute(ACTIVE_ROUTES_SQL, (route_id, route_id, since_ts, since_ts))
+        return [(str(c_id), str(r_id)) for c_id, r_id in cur.fetchall()]
 
 
 def detect_trips_for_route(
     conn: psycopg.Connection,
+    city_id: str,
     route_id: str,
     since_ts: int | None = None,
 ) -> list[Trip]:
@@ -162,7 +172,7 @@ def detect_trips_for_route(
     trackers: dict[int, DirectionTracker] = {}
 
     with conn.cursor() as cur:
-        cur.execute(QUERY_SQL, (route_id, route_id, since_ts, since_ts, MAX_DIST_DEG))
+        cur.execute(QUERY_SQL, (city_id, route_id, city_id, route_id, since_ts, since_ts, MAX_DIST_DEG))
         for vehicle_id, ts, direction_id, pos, length_m in cur:
             if vehicle_id != current_vehicle:
                 current_vehicle = vehicle_id
@@ -175,7 +185,7 @@ def detect_trips_for_route(
             finished = trackers[d_id].process_point(int(ts), float(pos))
             if finished is not None:
                 start_ts, end_ts = finished
-                trips.append(Trip(route_id, vehicle_id, d_id, start_ts, end_ts))
+                trips.append(Trip(city_id, route_id, vehicle_id, d_id, start_ts, end_ts))
 
     trips.sort(key=lambda trip: (trip.vehicle_id, trip.start_ts))
     return trips
@@ -187,7 +197,7 @@ def save_trips(conn: psycopg.Connection, trips: list[Trip]) -> None:
         return
 
     rows = [
-        (t.route_id, t.vehicle_id, t.direction_id, t.start_ts, t.end_ts, t.duration_sec)
+        (t.city_id, t.route_id, t.vehicle_id, t.direction_id, t.start_ts, t.end_ts, t.duration_sec)
         for t in trips
     ]
     with conn.cursor() as cur:
@@ -201,11 +211,11 @@ def format_time(ts: int) -> str:
 
 def print_report(trips: list[Trip]) -> None:
     """Печатает таблицу найденных рейсов для одного маршрута."""
-    print(f"{'VEH':<7} {'DIR':>3} {'START':>8} {'END':>8} {'DUR_M':>6}")
-    print("-" * 36)
+    print(f"{'CITY':<8} {'VEH':<8} {'DIR':>3} {'START':>8} {'END':>8} {'DUR_M':>6}")
+    print("-" * 46)
     for trip in trips:
         print(
-            f"{trip.vehicle_id:<7} {trip.direction_id:>3} "
+            f"{trip.city_id:<8} {trip.vehicle_id:<8} {trip.direction_id:>3} "
             f"{format_time(trip.start_ts):>8} {format_time(trip.end_ts):>8} "
             f"{trip.duration_min:>6.1f}"
         )
@@ -225,7 +235,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
-    """Запускает поиск рейсов по одному или всем маршрутам и сохраняет в fct_trips."""
+    """Запускает поиск рейсов по всем городам/маршрутам и сохраняет в fct_trips."""
     args = parse_args()
     since_ts = int(time.time() - args.since_hours * 3600) if args.since_hours else None
 
@@ -236,9 +246,9 @@ def main() -> None:
             cur.execute("SELECT COUNT(*) FROM fct_trips")
             before_cnt = int(cur.fetchone()[0])
 
-        routes = [args.route] if args.route else load_active_routes(conn, since_ts)
-        for route_id in routes:
-            route_trips = detect_trips_for_route(conn, route_id, since_ts)
+        routes = load_active_routes(conn, args.route, since_ts)
+        for city_id, route_id in routes:
+            route_trips = detect_trips_for_route(conn, city_id, route_id, since_ts)
             save_trips(conn, route_trips)
             all_trips.extend(route_trips)
         conn.commit()

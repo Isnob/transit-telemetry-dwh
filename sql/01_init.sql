@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS cities (
 );
 
 CREATE TABLE IF NOT EXISTS agencies (
-    city_id VARCHAR NOT NULL DEFAULT 'spb',
+    city_id VARCHAR NOT NULL,
     agency_id VARCHAR NOT NULL,
     agency_name VARCHAR,
     agency_url TEXT,
@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS agencies (
 );
 
 CREATE TABLE IF NOT EXISTS calendar (
-    city_id VARCHAR NOT NULL DEFAULT 'spb',
+    city_id VARCHAR NOT NULL,
     service_id VARCHAR NOT NULL,
     monday SMALLINT,
     tuesday SMALLINT,
@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS calendar (
 );
 
 CREATE TABLE IF NOT EXISTS calendar_dates (
-    city_id VARCHAR NOT NULL DEFAULT 'spb',
+    city_id VARCHAR NOT NULL,
     service_id VARCHAR NOT NULL,
     date VARCHAR NOT NULL,
     exception_type SMALLINT,
@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS calendar_dates (
 );
 
 CREATE TABLE IF NOT EXISTS routes (
-    city_id VARCHAR NOT NULL DEFAULT 'spb',
+    city_id VARCHAR NOT NULL,
     route_id VARCHAR NOT NULL,
     agency_id VARCHAR,
     route_short_name VARCHAR,
@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS routes (
 );
 
 CREATE TABLE IF NOT EXISTS stops (
-    city_id VARCHAR NOT NULL DEFAULT 'spb',
+    city_id VARCHAR NOT NULL,
     stop_id VARCHAR NOT NULL,
     stop_code VARCHAR,
     stop_name VARCHAR,
@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS stops (
 );
 
 CREATE TABLE IF NOT EXISTS trips (
-    city_id VARCHAR NOT NULL DEFAULT 'spb',
+    city_id VARCHAR NOT NULL,
     route_id VARCHAR,
     service_id VARCHAR,
     trip_id VARCHAR NOT NULL,
@@ -78,7 +78,7 @@ CREATE TABLE IF NOT EXISTS trips (
 );
 
 CREATE TABLE IF NOT EXISTS stop_times (
-    city_id VARCHAR NOT NULL DEFAULT 'spb',
+    city_id VARCHAR NOT NULL,
     trip_id VARCHAR,
     arrival_time VARCHAR,
     departure_time VARCHAR,
@@ -89,7 +89,7 @@ CREATE TABLE IF NOT EXISTS stop_times (
 );
 
 CREATE TABLE IF NOT EXISTS frequencies (
-    city_id VARCHAR NOT NULL DEFAULT 'spb',
+    city_id VARCHAR NOT NULL,
     trip_id VARCHAR,
     start_time VARCHAR,
     end_time VARCHAR,
@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS frequencies (
 );
 
 CREATE TABLE IF NOT EXISTS shapes (
-    city_id VARCHAR NOT NULL DEFAULT 'spb',
+    city_id VARCHAR NOT NULL,
     shape_id VARCHAR,
     shape_pt_lat DOUBLE PRECISION,
     shape_pt_lon DOUBLE PRECISION,
@@ -108,7 +108,7 @@ CREATE TABLE IF NOT EXISTS shapes (
 
 CREATE TABLE IF NOT EXISTS vehicle_positions (
     id BIGSERIAL PRIMARY KEY,
-    city_id VARCHAR NOT NULL DEFAULT 'spb',
+    city_id VARCHAR NOT NULL,
     vehicle_id VARCHAR,
     route_id VARCHAR,
     trip_id VARCHAR,
@@ -122,7 +122,7 @@ CREATE TABLE IF NOT EXISTS vehicle_positions (
 
 CREATE TABLE IF NOT EXISTS fct_trips (
     id BIGSERIAL PRIMARY KEY,
-    city_id VARCHAR NOT NULL DEFAULT 'spb',
+    city_id VARCHAR NOT NULL,
     route_id VARCHAR NOT NULL,
     vehicle_id VARCHAR NOT NULL,
     direction_id SMALLINT NOT NULL,
@@ -138,7 +138,7 @@ CREATE INDEX IF NOT EXISTS idx_fct_trips_route_dir_start
 
 CREATE TABLE IF NOT EXISTS fct_stop_arrivals (
     id BIGSERIAL PRIMARY KEY,
-    city_id VARCHAR NOT NULL DEFAULT 'spb',
+    city_id VARCHAR NOT NULL,
     trip_id BIGINT NOT NULL REFERENCES fct_trips (id) ON DELETE CASCADE,
     route_id VARCHAR NOT NULL,
     direction_id SMALLINT NOT NULL,

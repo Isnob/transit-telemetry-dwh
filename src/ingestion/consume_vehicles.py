@@ -24,10 +24,13 @@ def parse_message(raw_value: bytes) -> tuple | None:
     """Превращает JSON-сообщение из Kafka в кортеж для вставки в vehicle_positions."""
     try:
         data = json.loads(raw_value.decode("utf-8"))
+        city_id = data["city_id"]
+        if not city_id:
+            return None
         lat = float(data["lat"])
         lon = float(data["lon"])
         return (
-            data.get("city_id") or "spb",
+            city_id,
             data["vehicle_id"],
             data["route_id"],
             data.get("trip_id"),

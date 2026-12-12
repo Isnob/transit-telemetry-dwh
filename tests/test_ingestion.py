@@ -102,6 +102,7 @@ class TestParseMessage:
     def test_optional_fields_default_to_none(self):
         raw = json.dumps(
             {
+                "city_id": "spb",
                 "vehicle_id": "v2",
                 "route_id": "100",
                 "lat": 59.95,
@@ -115,6 +116,16 @@ class TestParseMessage:
         assert result[0] == "spb"
         assert result[3] is None
         assert result[6] is None
+
+    def test_missing_or_empty_city_id_returns_none(self):
+        missing = json.dumps(
+            {"vehicle_id": "v1", "route_id": "1699", "lat": 59.95, "lon": 30.30, "event_ts": NOW_TS}
+        ).encode("utf-8")
+        empty = json.dumps(
+            {"city_id": "", "vehicle_id": "v1", "route_id": "1699", "lat": 59.95, "lon": 30.30, "event_ts": NOW_TS}
+        ).encode("utf-8")
+        assert parse_message(missing) is None
+        assert parse_message(empty) is None
 
     def test_invalid_json_returns_none(self):
         assert parse_message(b"{not-json") is None

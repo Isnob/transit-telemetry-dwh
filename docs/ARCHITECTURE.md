@@ -67,13 +67,13 @@ flowchart LR
 
 ### 3.1. Поддерживаемые города (конфигурируются декларативно)
 
-Подключение нового города не требует правки кода — параметры описываются в `config/cities.yaml` (`city_id`, `gtfs_rt_urls`, `gtfs_static_url`, `auth_env_var`, `timezone`, `poll_interval_sec`).
+Подключение нового города не требует правки кода — параметры описываются в `config/cities.yaml` (`gtfs_rt_url`, `gtfs_rt_params`, `gtfs_static_url`, `timezone`, `ca_file`, `bbox`).
 
 | Город | Источник | Формат | Авторизация | Статус / примечание |
 |---|---|---|---|---|
-| **Тампере** (`tampere`) | `data.itsfactory.fi` | `GTFS-RT` (Protobuf) + `GTFS Static` | Без ключа | Официальный открытый фид; проверен `200 OK` на `vehicle-positions` |
-| **Прага** (`prague`) | `api.golemio.cz` | `GTFS-RT` + `GTFS Static` | Бесплатный API-ключ (`GOLEMIO_API_KEY`) | Официальная платформа открытых данных Праги |
-| **Санкт-Петербург** (`spb`) | `orgp.spb.ru` | `GTFS-RT` (`internalapi`) + `GTFS Static` | По регламенту эндпоинта | Требует отдельной проверки стабильности в Phase 0 |
+| **Санкт-Петербург** (`spb`) | `orgp.spb.ru` | `GTFS-RT` (`internalapi`) + `GTFS Static` | Корневой CA (`certs/Russian_Trusted_CA.pem`) | Подключён в `config/cities.yaml`, работает в пайплайне |
+| **Тампере** (`tampere`) | `data.itsfactory.fi` | `GTFS-RT` (Protobuf) + `GTFS Static` | Без ключа | Подключён в `config/cities.yaml`, работает в пайплайне |
+| **Прага** (`prague`) | `api.golemio.cz` | `GTFS-RT` + `GTFS Static` | Бесплатный API-ключ (`GOLEMIO_API_KEY`) | В планах (резервный источник) |
 
 ### 3.2. Принципы сбора данных
 - **Почему `Kafka` здесь нужна:** не для мифического «миллиона событий в секунду», а для **decoupling’а** коллекторов разных городов от тяжёлой обработки, **буферизации** на время перезапуска Spark/Iceberg, **дедупликации** и маршрутизации битых пакетов в **Dead-Letter Queue (`DLQ`)**.
@@ -83,12 +83,14 @@ flowchart LR
   - Невалидные записи не роняют пайплайн, а отправляются в `transit.gtfs_rt.dlq` с причиной ошибки (`error_reason`, `raw_payload_b64`).
   - В сообщение добавляются метаданные (`city_id`, `ingested_at_utc`, `feed_timestamp_utc`, `source_hash` для идемпотентности).
 - **Контроль `GTFS Static`:**
-  - Скачивается по расписанию (раз в сутки) с проверкой заголовков `ETag` / `Last-Modified` / SHA-256 архива.
-  - При изменении версии архива публикуется новая ревизия справочников для построения `SCD2`.
+  - Скачивается по расписанию (раз в сутки/неделю) с проверкой обновлений архива.
+  - При переходе на `dbt` каждая новая ревизия справочников будет версионироваться через `SCD2`.
 
 ---
 
 ## 4. Слои хранения и модель данных
+
+*(Актуальная ER-схема текущей PostgreSQL-базы описана в [docs/schema.dbml](schema.dbml).)*
 
 ### 4.1. Топики Apache Kafka (режим KRaft)
 - `transit.gtfs_rt.vehicle_positions` — координаты, скорость, курс, `trip_id`, `route_id`, `vehicle_id`.
@@ -126,10 +128,14 @@ flowchart LR
 
 ## 5. Оркестрация и качество данных (`Airflow + Astronomer Cosmos`)
 
-1. **`dag_gtfs_static_sync`** (ежедневно): проверка обновлений `.zip` по городам → загрузка в `MinIO` → обновление таблиц `Iceberg` и запуск `dbt snapshot` для `SCD2`.
-2. **`dag_stream_bronze_to_silver`** (каждые 5–10 минут): запуск `PySpark` (`availableNow=True`) для переноса батча из `Kafka` в `Iceberg Bronze → Silver`.
-3. **`dag_dwh_marts_build`** (каждые 30–60 минут): запуск `dbt` моделей через `Astronomer Cosmos` (построение фактов/витрин в `Trino` + выгрузка актуальных витрин в `PostgreSQL + PostGIS`).
-4. **Data Quality (DQ-гейты):**
+**Реализовано в `dags/` (Airflow 2.10.5 `standalone`):**
+1. **`transit_processing`** (`0 * * * *`): почасовая нарезка `detect_trips` (окно 3 часа с перекрытием) → `detect_arrivals`.
+2. **`gtfs_static_refresh`** (`0 4 * * 1`): еженедельная загрузка `GTFS Static` по всем городам из `config/cities.yaml` → `REFRESH MATERIALIZED VIEW` (`route_tracks` → `route_stops` → `route_headways_plan`).
+
+**Целевое расширение (Lakehouse + dbt):**
+3. **`dag_stream_bronze_to_silver`** (каждые 5–10 минут): запуск `PySpark` (`availableNow=True`) для переноса батча из `Kafka` в `Iceberg Bronze → Silver`.
+4. **`dag_dwh_marts_build`** (каждые 30–60 минут): запуск `dbt` моделей через `Astronomer Cosmos` (построение фактов/витрин в `Trino` + выгрузка актуальных витрин в `PostgreSQL + PostGIS`).
+5. **Data Quality (DQ-гейты):**
    - `dbt tests`: `not_null`, `unique`, `accepted_values`, проверка референсной целостности `trip_id`/`stop_id` и допустимого диапазона `delay_sec`.
    - Проверка свежести источников (*source freshness*): если по городу > 5 минут нет новых сообщений в `Kafka`, триггерится алерт (а не тихая деградация витрин).
 
@@ -139,13 +145,14 @@ flowchart LR
 
 Локальный `docker-compose.yml` разделён на **профили** (`profiles`), чтобы не запускать всё одновременно без необходимости:
 
-| Профиль | Сервисы | Лимит RAM (ориентир) | Назначение |
-|---|---|---|---|
-| `ingest` | `kafka` (KRaft, `-Xmx512m`), `collectors` | ~0.8 GB | Непрерывный сбор `GTFS-RT` и буфер в Kafka |
-| `lakehouse` | `minio`, `trino` (`-Xmx1536m`), `spark` (ephemeral `availableNow`) | ~2.5 GB (пик ~4 GB при Spark) | Хранение Iceberg и SQL-трансформации |
-| `orchestration` | `airflow-webserver`, `airflow-scheduler`, `postgres-airflow` | ~2.0 GB | Запуск DAG'ов и Cosmos |
-| `serving` | `postgres-postgis`, `superset`, `fastapi` | ~1.8 GB | Витрины, карты, API `/location-score` |
-| `monitoring` | `prometheus`, `grafana` | ~0.5 GB | Метрики Kafka, lag, DLQ rate, свежесть фидов |
+| Профиль | Сервисы | Лимит RAM (ориентир) | Назначение | Статус |
+|---|---|---|---|---|
+| *(базовый)* | `postgres` (PostGIS 3.4), `kafka` (KRaft, `-Xmx512m`) | ~1.0 GB | БД фактов/витрин и брокер Kafka | Реализовано |
+| `ingest` | `collector` (256 MB), `consumer` (256 MB) | ~0.5 GB | Непрерывный сбор `GTFS-RT`, DLQ и запись в Postgres | Реализовано |
+| `airflow` | `airflow` (`standalone`, 2 воркера Gunicorn, `mem_limit: 2g`) | ~2.0 GB | Оркестрация `transit_processing` и `gtfs_static_refresh` | Реализовано |
+| `lakehouse` | `minio`, `trino` (`-Xmx1536m`), `spark` (`availableNow`) | ~2.5 GB (пик ~4 GB) | Хранение Iceberg и SQL-трансформации | В планах |
+| `serving` | `superset`, `fastapi` | ~1.2 GB | Дашборды и API `/location-score` | В планах |
+| `monitoring` | `prometheus`, `grafana` | ~0.5 GB | Метрики Kafka, lag, DLQ rate, свежесть фидов | В планах |
 
 > **Правило:** в `v1` не используется отдельный `ClickHouse` — все serving-витрины компактно живут в `PostgreSQL + PostGIS`. `ClickHouse` добавляется только при росте объёмов как отдельный профиль.
 
@@ -158,7 +165,7 @@ flowchart LR
   - `collector_dlq_messages_total` по причине отбраковки (`invalid_coords`, `bad_protobuf`, `stale_ts`).
   - `kafka_consumergroup_lag` и свежесть данных (`now() - max(feed_timestamp_utc)`).
 - **CI/CD (`GitHub Actions`):**
-  - Линтинг (`ruff check`), типизация, unit-тесты парсера Protobuf и логики расчёта `headway`/`bunching` (`pytest`).
+  - Линтинг (`ruff check`), типизация, unit-тесты парсера Protobuf и логики расчёта `headway`/`bunching` (`pytest` — базовый набор уже реализован в `tests/`).
   - Валидация SQL-моделей (`dbt parse` / `dbt test` на тестовом семпле).
 - **Инфраструктура (`Terraform` + `Ansible`):** воспроизводимое развёртывание стека на облачный VPS (минимально 8–16 GB RAM) с секретами через `.env` / GitHub Secrets.
 
@@ -166,15 +173,14 @@ flowchart LR
 
 ## 8. Дорожная карта (Phases)
 
-- **Phase 0 — Source Validation & Contracts:**
-  - Живой smoke-test пар `GTFS-RT + GTFS Static` для 2–3 городов (Тампере, Прага, СПб).
-  - Сохранение эталонного семпла `.pb` + `.zip` для оффлайн-тестов.
-  - Фиксация `config/cities.yaml` и структуры `.env`.
-- **Phase 1 — Ingestion & Kafka + DLQ:**
-  - `docker-compose` профиль `ingest` (`Kafka KRaft`), Python-коллекторы с Prometheus-метриками и записью битых событий в `DLQ`.
+- **Phase 0 — Source Validation & Contracts *(выполнено)*:**
+  - Проверены и подключены `spb` и `tampere` (`GTFS-RT + GTFS Static`), зафиксирован `config/cities.yaml` и multi-city схема в `sql/01_init.sql` (ER-схема в `docs/schema.dbml`).
+- **Phase 1 — Ingestion, Processing & Local Airflow *(выполнено)*:**
+  - `docker-compose.yml` с профилями `ingest` (`collector`, `consumer` + `Kafka KRaft` + `DLQ`) и `airflow` (`Airflow 2.10.5 standalone`, DAG-и `transit_processing` и `gtfs_static_refresh`).
+  - Восстановление рейсов (`fct_trips`), прибытий (`fct_stop_arrivals`), витрины `mart_headways` и `mart_bottleneck_segments`, unit-тесты (`tests/`).
 - **Phase 2 — Lakehouse (`Spark + MinIO + Iceberg`):**
   - `PySpark` джоба `availableNow=True`, слои Bronze/Silver, дедупликация и фильтрация GPS-спайков.
-- **Phase 3 — DWH & Orchestration (`Trino + dbt + Airflow + PostGIS`):**
-  - `SCD2` по `GTFS Static`, факты интервалов/опозданий, геопривязка в `PostGIS`, оркестрация через `Airflow + Cosmos`.
+- **Phase 3 — DWH (`Trino + dbt + Astronomer Cosmos`):**
+  - `SCD2` по `GTFS Static`, `dbt tests`, перенос SQL-витрин в модели dbt и оркестрация через Cosmos.
 - **Phase 4 — Serving, Product & Observability:**
-  - Дашборды в `Superset`, `FastAPI /location-score`, `Telegram`-алерты, `Grafana`-дашборд мониторинга пайплайна, `Terraform`/CI.
+  - Дашборды в `Superset`, `FastAPI /location-score`, `Telegram`-алерты, `Grafana`-дашборд мониторинга пайплайна, `Terraform` / `GitHub Actions` CI.

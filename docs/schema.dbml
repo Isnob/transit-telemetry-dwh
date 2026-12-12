@@ -1,13 +1,19 @@
 Project TransitPulse {
   database_type: 'PostgreSQL'
-  Note: 'Схема данных DWH TransitPulse (GTFS Static, GTFS-RT, матвьюхи, факты и витрины)'
+  Note: 'Multi-city схема данных DWH TransitPulse (GTFS Static, GTFS-RT, матвьюхи, факты и витрины)'
 }
 
 // ==========================================
 // 1. GTFS Static (справочники, sql/01_init.sql)
 // ==========================================
 
+Table cities {
+  city_id varchar [pk]
+  timezone varchar [not null]
+}
+
 Table agencies {
+  city_id varchar [pk]
   agency_id varchar [pk]
   agency_name varchar
   agency_url text
@@ -16,6 +22,7 @@ Table agencies {
 }
 
 Table routes {
+  city_id varchar [pk]
   route_id varchar [pk]
   agency_id varchar
   route_short_name varchar
@@ -28,6 +35,7 @@ Table routes {
 }
 
 Table calendar {
+  city_id varchar [pk]
   service_id varchar [pk]
   monday smallint
   tuesday smallint
@@ -42,12 +50,14 @@ Table calendar {
 }
 
 Table calendar_dates {
+  city_id varchar [pk]
   service_id varchar [pk]
   date varchar [pk]
   exception_type smallint [note: '1 = добавить режим на дату, 2 = отменить']
 }
 
 Table stops {
+  city_id varchar [pk]
   stop_id varchar [pk]
   stop_code varchar
   stop_name varchar
@@ -60,6 +70,7 @@ Table stops {
 }
 
 Table trips {
+  city_id varchar [pk]
   route_id varchar
   service_id varchar
   trip_id varchar [pk]
@@ -68,6 +79,7 @@ Table trips {
 }
 
 Table stop_times {
+  city_id varchar [not null]
   trip_id varchar
   arrival_time varchar
   departure_time varchar
@@ -78,6 +90,7 @@ Table stop_times {
 }
 
 Table frequencies {
+  city_id varchar [not null]
   trip_id varchar
   start_time varchar
   end_time varchar
@@ -86,6 +99,7 @@ Table frequencies {
 }
 
 Table shapes {
+  city_id varchar [not null]
   shape_id varchar
   shape_pt_lat double_precision
   shape_pt_lon double_precision
@@ -99,6 +113,7 @@ Table shapes {
 
 Table vehicle_positions {
   id bigserial [pk]
+  city_id varchar [not null]
   vehicle_id varchar
   route_id varchar
   trip_id varchar [note: 'В фиде СПб всегда NULL']
@@ -110,8 +125,8 @@ Table vehicle_positions {
   geom geography
 
   indexes {
-    (route_id, event_ts)
-    (route_id, vehicle_id, event_ts)
+    (city_id, route_id, event_ts)
+    (city_id, route_id, vehicle_id, event_ts)
   }
 }
 
@@ -120,6 +135,7 @@ Table vehicle_positions {
 // ==========================================
 
 Table route_tracks [note: 'MATERIALIZED VIEW'] {
+  city_id varchar [pk]
   route_id varchar [pk]
   direction_id smallint [pk]
   shape_id varchar [pk]
@@ -128,6 +144,7 @@ Table route_tracks [note: 'MATERIALIZED VIEW'] {
 }
 
 Table route_stops [note: 'MATERIALIZED VIEW'] {
+  city_id varchar
   route_id varchar
   direction_id smallint
   shape_id varchar
@@ -136,6 +153,7 @@ Table route_stops [note: 'MATERIALIZED VIEW'] {
 }
 
 Table route_headways_plan [note: 'MATERIALIZED VIEW'] {
+  city_id varchar
   route_id varchar
   direction_id smallint
   service_id varchar
@@ -150,6 +168,7 @@ Table route_headways_plan [note: 'MATERIALIZED VIEW'] {
 
 Table fct_trips {
   id bigserial [pk]
+  city_id varchar [not null]
   route_id varchar [not null]
   vehicle_id varchar [not null]
   direction_id smallint [not null]
@@ -159,13 +178,14 @@ Table fct_trips {
   created_at timestamptz
 
   indexes {
-    (route_id, vehicle_id, direction_id, start_ts) [unique]
-    (route_id, direction_id, start_ts)
+    (city_id, route_id, vehicle_id, direction_id, start_ts) [unique]
+    (city_id, route_id, direction_id, start_ts)
   }
 }
 
 Table fct_stop_arrivals {
   id bigserial [pk]
+  city_id varchar [not null]
   trip_id bigint [not null]
   route_id varchar [not null]
   direction_id smallint [not null]
@@ -176,11 +196,12 @@ Table fct_stop_arrivals {
 
   indexes {
     (trip_id, stop_id) [unique]
-    (route_id, direction_id, stop_id, arrival_ts)
+    (city_id, route_id, direction_id, stop_id, arrival_ts)
   }
 }
 
 Table mart_headways [note: 'VIEW'] {
+  city_id varchar
   route_id varchar
   route_short_name varchar
   direction_id smallint
@@ -189,7 +210,7 @@ Table mart_headways [note: 'VIEW'] {
   vehicle_id varchar
   prev_vehicle_id varchar
   arrival_ts bigint
-  arrival_msk timestamp
+  arrival_local timestamp
   actual_headway_sec bigint
   actual_headway_min numeric
   scheduled_headway_sec integer
@@ -199,6 +220,7 @@ Table mart_headways [note: 'VIEW'] {
 }
 
 Table mart_bottleneck_segments [note: 'VIEW'] {
+  city_id varchar
   route_id varchar
   route_short_name varchar
   direction_id smallint
@@ -217,6 +239,7 @@ Table mart_bottleneck_segments [note: 'VIEW'] {
 // ==========================================
 
 TableGroup gtfs_static [color: #2563EB] {
+  cities
   agencies
   routes
   calendar
@@ -249,43 +272,45 @@ TableGroup facts_and_marts [color: #059669] {
 // Связи (GTFS Static)
 // ==========================================
 
-Ref: agencies.agency_id <? routes.agency_id
-Ref: routes.route_id <? trips.route_id
-Ref: calendar.service_id ?<? calendar_dates.service_id
-Ref: calendar.service_id ?<? trips.service_id
-Ref: calendar_dates.service_id ?<>? trips.service_id
-Ref: trips.trip_id <? frequencies.trip_id
-Ref: trips.trip_id <? stop_times.trip_id
-Ref: stops.stop_id <? stop_times.stop_id
-Ref: shapes.shape_id ?<>? trips.shape_id
+Ref: cities.city_id <? agencies.city_id
+Ref: cities.city_id <? routes.city_id
+Ref: cities.city_id <? stops.city_id
+Ref: agencies.(city_id, agency_id) <? routes.(city_id, agency_id)
+Ref: routes.(city_id, route_id) <? trips.(city_id, route_id)
+Ref: calendar.(city_id, service_id) ?<? calendar_dates.(city_id, service_id)
+Ref: calendar.(city_id, service_id) ?<? trips.(city_id, service_id)
+Ref: calendar_dates.(city_id, service_id) ?<>? trips.(city_id, service_id)
+Ref: trips.(city_id, trip_id) <? frequencies.(city_id, trip_id)
+Ref: trips.(city_id, trip_id) <? stop_times.(city_id, trip_id)
+Ref: stops.(city_id, stop_id) <? stop_times.(city_id, stop_id)
+Ref: shapes.(city_id, shape_id) ?<>? trips.(city_id, shape_id)
 
 // ==========================================
 // Связи (Streaming и Факты)
 // ==========================================
 
-Ref: routes.route_id ?<? vehicle_positions.route_id
-Ref: routes.route_id <? fct_trips.route_id
+Ref: routes.(city_id, route_id) ?<? vehicle_positions.(city_id, route_id)
+Ref: routes.(city_id, route_id) <? fct_trips.(city_id, route_id)
 Ref: fct_trips.id <? fct_stop_arrivals.trip_id [delete: cascade]
-Ref: routes.route_id <? fct_stop_arrivals.route_id
-Ref: stops.stop_id <? fct_stop_arrivals.stop_id
+Ref: stops.(city_id, stop_id) <? fct_stop_arrivals.(city_id, stop_id)
 
 // ==========================================
 // Связи (Матвьюхи)
 // ==========================================
 
-Ref: routes.route_id <? route_tracks.route_id
-Ref: route_tracks.(route_id, direction_id, shape_id) <? route_stops.(route_id, direction_id, shape_id)
-Ref: stops.stop_id <? route_stops.stop_id
-Ref: routes.route_id <? route_headways_plan.route_id
-Ref: calendar.service_id ?<? route_headways_plan.service_id
-Ref: calendar_dates.service_id ?<>? route_headways_plan.service_id
+Ref: routes.(city_id, route_id) <? route_tracks.(city_id, route_id)
+Ref: route_tracks.(city_id, route_id, direction_id, shape_id) <? route_stops.(city_id, route_id, direction_id, shape_id)
+Ref: stops.(city_id, stop_id) <? route_stops.(city_id, stop_id)
+Ref: routes.(city_id, route_id) <? route_headways_plan.(city_id, route_id)
+Ref: calendar.(city_id, service_id) ?<? route_headways_plan.(city_id, service_id)
+Ref: calendar_dates.(city_id, service_id) ?<>? route_headways_plan.(city_id, service_id)
 
 // ==========================================
 // Связи (Витрины)
 // ==========================================
 
-Ref: routes.route_id ?<? mart_headways.route_id
-Ref: stops.stop_id <? mart_headways.stop_id
-Ref: routes.route_id ?<? mart_bottleneck_segments.route_id
-Ref: stops.stop_id <? mart_bottleneck_segments.from_stop_id
-Ref: stops.stop_id <? mart_bottleneck_segments.to_stop_id
+Ref: routes.(city_id, route_id) ?<? mart_headways.(city_id, route_id)
+Ref: stops.(city_id, stop_id) <? mart_headways.(city_id, stop_id)
+Ref: routes.(city_id, route_id) ?<? mart_bottleneck_segments.(city_id, route_id)
+Ref: stops.(city_id, stop_id) <? mart_bottleneck_segments.(city_id, from_stop_id)
+Ref: stops.(city_id, stop_id) <? mart_bottleneck_segments.(city_id, to_stop_id)

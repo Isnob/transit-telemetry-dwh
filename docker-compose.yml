@@ -78,6 +78,38 @@ services:
       timeout: 5s
       retries: 10
 
+  airflow:
+    build:
+      context: .
+      dockerfile: Dockerfile.airflow
+    container_name: transit_airflow
+    profiles: ["airflow"]
+    restart: unless-stopped
+    command: standalone
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      PYTHONPATH: /opt/airflow/app
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__WEBSERVER__WORKERS: "2"
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-transit}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-transit}
+      POSTGRES_DB: ${POSTGRES_DB:-transit_dwh}
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./src:/opt/airflow/app/src
+      - ./certs:/opt/airflow/app/certs
+      - ./config:/opt/airflow/app/config
+      - ./data:/opt/airflow/app/data
+      - airflow_logs:/opt/airflow/logs
+    mem_limit: 2g
+
 volumes:
   pg_data:
   kafka_data:
+  airflow_logs:

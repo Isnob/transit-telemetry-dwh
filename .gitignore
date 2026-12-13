@@ -7,3 +7,6 @@ __pycache__/
 .env
 backup.sql
 sql/test.sql
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/

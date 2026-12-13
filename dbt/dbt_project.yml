@@ -1,0 +1,21 @@
+name: transit_pulse
+version: "1.0.0"
+config-version: 2
+
+profile: transit_pulse
+
+model-paths: ["models"]
+test-paths: ["tests"]
+snapshot-paths: ["snapshots"]
+macro-paths: ["macros"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+models:
+  transit_pulse:
+    staging:
+      +materialized: table
+    marts:
+      +materialized: view

@@ -101,6 +101,7 @@ docker exec transit_airflow cat /opt/airflow/standalone_admin_password.txt
 
 ### Обработка и качество данных
 - Обработка неполных рейсов (`partial_start`, `incomplete_gap`), чтобы обрывы на середине маршрута не завышали `actual_headway_sec`.
+- Расчёт отклонения от точного расписания по конкретному времени прибытия на остановку (по данным `stop_times`, для маршрутов без интервального расписания `frequencies`) и, при необходимости, версионирование `stop_times`.
 
 ### Lakehouse и DWH (целевая архитектура в [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md))
 - **Lakehouse:** `MinIO + Apache Iceberg + PySpark` (`availableNow=True`) для слоёв Bronze / Silver.

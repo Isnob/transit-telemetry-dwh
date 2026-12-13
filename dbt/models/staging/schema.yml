@@ -1,0 +1,48 @@
+version: 2
+
+models:
+  - name: route_tracks
+    description: "Нормализованные линии маршрутов (LINESTRING) и их длина в метрах"
+    columns:
+      - name: city_id
+        tests: [not_null]
+      - name: route_id
+        tests: [not_null]
+      - name: direction_id
+        tests: [not_null]
+      - name: shape_id
+        tests: [not_null]
+      - name: geom
+        tests: [not_null]
+      - name: length_m
+        tests: [not_null]
+
+  - name: route_stops
+    description: "Позиции остановок на 1D-линейке маршрута (0.0..1.0)"
+    columns:
+      - name: city_id
+        tests: [not_null]
+      - name: route_id
+        tests: [not_null]
+      - name: direction_id
+        tests: [not_null]
+      - name: shape_id
+        tests: [not_null]
+      - name: stop_id
+        tests: [not_null]
+      - name: stop_pos
+        tests: [not_null]
+
+  - name: route_headways_plan
+    description: "Плановые интервалы движения по времени суток и service_id"
+    columns:
+      - name: city_id
+        tests: [not_null]
+      - name: route_id
+        tests: [not_null]
+      - name: direction_id
+        tests: [not_null]
+      - name: service_id
+        tests: [not_null]
+      - name: scheduled_headway_sec
+        tests: [not_null]

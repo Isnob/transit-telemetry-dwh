@@ -7,6 +7,21 @@ import yaml
 BASE_DIR = Path(__file__).resolve().parent.parent
 CITIES_CONFIG_FILE = BASE_DIR / "config" / "cities.yaml"
 
+
+def _load_dotenv(path: Path) -> None:
+    """Подгружает переменные из .env, не перезаписывая уже заданные в окружении (например, в Docker)."""
+    if not path.is_file():
+        return
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip("'\""))
+
+
+_load_dotenv(BASE_DIR / ".env")
+
 DB_PARAMS = {
     "host": os.environ.get("POSTGRES_HOST", "localhost"),
     "port": int(os.environ.get("POSTGRES_PORT", "5432")),

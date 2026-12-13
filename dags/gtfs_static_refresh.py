@@ -1,23 +1,36 @@
 from __future__ import annotations
 
+import subprocess
 from datetime import datetime, timedelta
 
-import psycopg
 from airflow.decorators import dag, task
 
-from src.config import DB_PARAMS, load_cities
+from src.config import load_cities
 from src.ingestion.gtfs_static import download_gtfs, load_gtfs
 
-MATERIALIZED_VIEWS = (
-    "route_tracks",
-    "route_stops",
-    "route_headways_plan",
-)
+DBT_PROJECT_DIR = "/opt/airflow/app/dbt"
+
+
+def _run_dbt(*args: str) -> None:
+    cmd = [
+        "dbt",
+        *args,
+        "--project-dir",
+        DBT_PROJECT_DIR,
+        "--profiles-dir",
+        DBT_PROJECT_DIR,
+    ]
+    result = subprocess.run(cmd, check=False, text=True, capture_output=True)
+    if result.stdout:
+        print(result.stdout)
+    if result.stderr:
+        print(result.stderr)
+    result.check_returncode()
 
 
 @dag(
     dag_id="gtfs_static_refresh",
-    description="Еженедельное обновление справочников GTFS Static и материализованных представлений",
+    description="Еженедельное обновление справочников GTFS Static, SCD2 snapshots и dbt-витрин",
     schedule="0 4 * * 1",
     start_date=datetime(2026, 1, 1),
     catchup=False,
@@ -27,7 +40,7 @@ MATERIALIZED_VIEWS = (
         "retries": 1,
         "retry_delay": timedelta(minutes=10),
     },
-    tags=["transit", "gtfs_static"],
+    tags=["transit", "gtfs_static", "dbt"],
 )
 def gtfs_static_refresh_dag() -> None:
     @task
@@ -43,20 +56,13 @@ def gtfs_static_refresh_dag() -> None:
         return loaded_cities
 
     @task
-    def refresh_materialized_views(loaded_cities: list[str]) -> list[str]:
+    def run_dbt_build(loaded_cities: list[str]) -> None:
         if not loaded_cities:
-            print("No cities synced, skipping materialized view refresh")
-            return []
+            print("No cities synced, skipping dbt build")
+            return
+        _run_dbt("build")
 
-        with psycopg.connect(**DB_PARAMS) as conn, conn.cursor() as cur:
-            for view_name in MATERIALIZED_VIEWS:
-                cur.execute(f"REFRESH MATERIALIZED VIEW {view_name}")
-                print(f"Refreshed materialized view: {view_name}")
-            conn.commit()
-
-        return list(MATERIALIZED_VIEWS)
-
-    refresh_materialized_views(sync_gtfs_static())
+    run_dbt_build(sync_gtfs_static())
 
 
 gtfs_static_refresh_dag()

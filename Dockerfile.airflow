@@ -6,4 +6,5 @@ RUN pip install --no-cache-dir \
     httpx \
     "psycopg[binary]" \
     pyyaml \
-    apache-airflow-providers-postgres
+    apache-airflow-providers-postgres \
+    dbt-postgres

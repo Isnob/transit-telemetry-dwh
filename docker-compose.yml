@@ -4,15 +4,15 @@ services:
     container_name: transit_postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-transit}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-transit}
-      POSTGRES_DB: ${POSTGRES_DB:-transit_dwh}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "${POSTGRES_PORT:?set POSTGRES_PORT in .env}:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-transit} -d ${POSTGRES_DB:-transit_dwh}" ]
+      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER:?} -d ${POSTGRES_DB:?}" ]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -46,9 +46,9 @@ services:
     environment:
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
-      POSTGRES_USER: ${POSTGRES_USER:-transit}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-transit}
-      POSTGRES_DB: ${POSTGRES_DB:-transit_dwh}
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: ${POSTGRES_DB:?}
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       KAFKA_TOPIC_POSITIONS: ${KAFKA_TOPIC_POSITIONS:-transit.gtfs_rt.vehicle_positions}
     mem_limit: 256m
@@ -97,15 +97,16 @@ services:
       AIRFLOW__WEBSERVER__WORKERS: "2"
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
-      POSTGRES_USER: ${POSTGRES_USER:-transit}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-transit}
-      POSTGRES_DB: ${POSTGRES_DB:-transit_dwh}
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: ${POSTGRES_DB:?}
     volumes:
       - ./dags:/opt/airflow/dags
       - ./src:/opt/airflow/app/src
       - ./certs:/opt/airflow/app/certs
       - ./config:/opt/airflow/app/config
       - ./data:/opt/airflow/app/data
+      - ./dbt:/opt/airflow/app/dbt
       - airflow_logs:/opt/airflow/logs
     mem_limit: 2g
 

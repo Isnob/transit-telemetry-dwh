@@ -1,0 +1,34 @@
+version: 2
+
+models:
+  - name: mart_headways
+    description: "Фактические и плановые интервалы движения (headway), флаги bunching и gap"
+    columns:
+      - name: city_id
+        tests: [not_null]
+      - name: route_id
+        tests: [not_null]
+      - name: stop_id
+        tests: [not_null]
+      - name: arrival_ts
+        tests: [not_null]
+      - name: actual_headway_sec
+        tests: [not_null]
+      - name: is_bunched
+        tests: [not_null]
+      - name: is_gap
+        tests: [not_null]
+
+  - name: mart_bottleneck_segments
+    description: "Медианное время и скорость движения по перегонам между соседними остановками"
+    columns:
+      - name: city_id
+        tests: [not_null]
+      - name: route_id
+        tests: [not_null]
+      - name: from_stop_id
+        tests: [not_null]
+      - name: to_stop_id
+        tests: [not_null]
+      - name: median_speed_kmh
+        tests: [not_null]

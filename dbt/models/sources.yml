@@ -1,0 +1,59 @@
+version: 2
+
+sources:
+  - name: gtfs_static
+    description: "Справочники GTFS Static (загружаются через src/ingestion/gtfs_static.py)"
+    schema: public
+    tables:
+      - name: cities
+        description: "Справочник подключённых городов и их часовых поясов"
+      - name: agencies
+        description: "Перевозчики"
+      - name: routes
+        description: "Маршруты общественного транспорта"
+      - name: stops
+        description: "Остановки с PostGIS-геометрией"
+      - name: trips
+        description: "Плановые рейсы / шаблоны рейсов"
+      - name: stop_times
+        description: "Последовательность остановок в плановых рейсах"
+        columns:
+          - name: trip_id
+            tests: [not_null]
+          - name: stop_id
+            tests: [not_null]
+          - name: stop_sequence
+            tests: [not_null]
+      - name: frequencies
+        description: "Плановые интервалы движения по окнам времени"
+        columns:
+          - name: trip_id
+            tests: [not_null]
+          - name: headway_secs
+            tests: [not_null]
+      - name: shapes
+        description: "Точки геометрии трасс маршрутов"
+        columns:
+          - name: shape_id
+            tests: [not_null]
+          - name: shape_pt_lat
+            tests: [not_null]
+          - name: shape_pt_lon
+            tests: [not_null]
+          - name: shape_pt_sequence
+            tests: [not_null]
+      - name: calendar
+        description: "Регулярное расписание по дням недели"
+      - name: calendar_dates
+        description: "Исключения из расписания (праздники и переносы)"
+
+  - name: transit_facts
+    description: "Фактические таблицы рейсов и прибытий (заполняются src/processing/)"
+    schema: public
+    tables:
+      - name: vehicle_positions
+        description: "Сырые GPS-пинги из Kafka (GTFS-RT)"
+      - name: fct_trips
+        description: "Фактические завершённые рейсы (detect_trips.py)"
+      - name: fct_stop_arrivals
+        description: "Интерполированные фактические прибытия на остановки (detect_arrivals.py)"

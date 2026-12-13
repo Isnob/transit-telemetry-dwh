@@ -1,6 +1,7 @@
 -- Аналитические витрины (VIEW) поверх fct_stop_arrivals.
 
 -- 1. Фактические интервалы между ТС на каждой остановке и сравнение с планом
+DROP VIEW mart_headways;
 DROP VIEW IF EXISTS mart_headways;
 CREATE VIEW mart_headways AS
 WITH ordered_arrivals AS (
@@ -123,6 +124,7 @@ FROM with_plan;
 
 
 -- 2. Узкие перегоны (медианное время и скорость между соседними остановками)
+DROP VIEW mart_bottleneck_segments;
 CREATE OR REPLACE VIEW mart_bottleneck_segments AS
 WITH main_tracks AS (
     SELECT DISTINCT ON (city_id, route_id, direction_id)

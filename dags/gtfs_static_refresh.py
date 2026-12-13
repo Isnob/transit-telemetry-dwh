@@ -9,11 +9,12 @@ from src.config import load_cities
 from src.ingestion.gtfs_static import download_gtfs, load_gtfs
 
 DBT_PROJECT_DIR = "/opt/airflow/app/dbt"
+DBT_BIN = "/opt/airflow/dbt_venv/bin/dbt"
 
 
 def _run_dbt(*args: str) -> None:
     cmd = [
-        "dbt",
+        DBT_BIN,
         *args,
         "--project-dir",
         DBT_PROJECT_DIR,

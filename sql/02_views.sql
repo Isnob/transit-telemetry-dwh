@@ -5,6 +5,7 @@
 --   REFRESH MATERIALIZED VIEW route_headways_plan;
 
 -- 1. Линии маршрутов (геометрия и длина в метрах для каждого направления и города)
+DROP MATERIALIZED VIEW IF EXISTS route_tracks;
 CREATE MATERIALIZED VIEW IF NOT EXISTS route_tracks AS
 WITH raw_tracks AS (
     SELECT
@@ -42,6 +43,7 @@ CREATE INDEX IF NOT EXISTS idx_route_tracks_geom
     ON route_tracks USING GIST (geom);
 
 -- 2. Остановки на линейке маршрута (stop_pos от 0.0 до 1.0)
+DROP MATERIALIZED VIEW route_stops;
 CREATE MATERIALIZED VIEW IF NOT EXISTS route_stops AS
 WITH stop_to_route AS (
     SELECT DISTINCT
@@ -81,6 +83,7 @@ CREATE INDEX IF NOT EXISTS idx_route_stops_route_dir
     ON route_stops (city_id, route_id, direction_id, stop_pos);
 
 -- 3. Плановые интервалы по времени суток и режиму расписания (из GTFS frequencies)
+DROP MATERIALIZED VIEW route_headways_plan;
 CREATE MATERIALIZED VIEW IF NOT EXISTS route_headways_plan AS
 SELECT
     t.city_id,

@@ -73,8 +73,8 @@ services:
     volumes:
       - kafka_data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list > /dev/null 2>&1"]
-      interval: 10s
+      test: ["CMD", "nc", "-z", "localhost", "9092"]
+      interval: 15s
       timeout: 5s
       retries: 10
 

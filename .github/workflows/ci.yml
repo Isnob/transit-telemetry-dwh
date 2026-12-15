@@ -31,7 +31,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt pytest
-      - run: pytest -v
+      - run: python -m pytest -v
 
   dbt-parse:
     name: dbt parse

@@ -7,6 +7,7 @@ from airflow.decorators import dag, task
 
 from src.config import load_cities
 from src.ingestion.gtfs_static import download_gtfs, load_gtfs
+from src.lakehouse.spark_session import create_spark_session
 
 DBT_PROJECT_DIR = "/opt/airflow/app/dbt"
 DBT_BIN = "/opt/airflow/dbt_venv/bin/dbt"
@@ -31,7 +32,7 @@ def _run_dbt(*args: str) -> None:
 
 @dag(
     dag_id="gtfs_static_refresh",
-    description="Еженедельное обновление справочников GTFS Static, SCD2 snapshots и dbt-витрин",
+    description="Еженедельное обновление справочников GTFS Static в Iceberg, SCD2 snapshots и dbt-витрин в Trino",
     schedule="0 4 * * 1",
     start_date=datetime(2026, 1, 1),
     catchup=False,
@@ -41,19 +42,23 @@ def _run_dbt(*args: str) -> None:
         "retries": 1,
         "retry_delay": timedelta(minutes=10),
     },
-    tags=["transit", "gtfs_static", "dbt"],
+    tags=["transit", "gtfs_static", "iceberg", "dbt"],
 )
 def gtfs_static_refresh_dag() -> None:
     @task
     def sync_gtfs_static() -> list[str]:
         loaded_cities: list[str] = []
-        for city in load_cities().values():
-            if not city.gtfs_static_url:
-                continue
-            gtfs_dir = download_gtfs(city)
-            load_gtfs(city, gtfs_dir)
-            loaded_cities.append(city.city_id)
-        print(f"Synced GTFS static for cities: {loaded_cities}")
+        spark = create_spark_session("AirflowGTFSStatic")
+        try:
+            for city in load_cities().values():
+                if not city.gtfs_static_url:
+                    continue
+                gtfs_dir = download_gtfs(city)
+                load_gtfs(city, gtfs_dir, spark=spark)
+                loaded_cities.append(city.city_id)
+        finally:
+            spark.stop()
+        print(f"Synced GTFS static to Iceberg for cities: {loaded_cities}")
         return loaded_cities
 
     @task

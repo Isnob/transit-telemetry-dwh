@@ -1,37 +1,168 @@
-import csv
+from __future__ import annotations
+
 import ssl
 import zipfile
 from pathlib import Path
 
 import httpx
-import psycopg
+from pyspark.sql import SparkSession
+from pyspark.sql import functions as F
+from pyspark.sql.types import (
+    DoubleType,
+    IntegerType,
+    StringType,
+    StructField,
+    StructType,
+)
 
-from src.config import BASE_DIR, DB_PARAMS, CityConfig, load_cities
+from src.config import BASE_DIR, ICEBERG_CATALOG, CityConfig, load_cities
+from src.lakehouse.route_geometry import rebuild_route_geometry
+from src.lakehouse.spark_session import create_spark_session, ensure_namespaces
 
-TABLES = [
-    ("agencies", "agency.csv"),
-    ("calendar", "calendar.csv"),
-    ("calendar_dates", "calendar_dates.csv"),
-    ("routes", "routes.csv"),
-    ("stops", "stops.csv"),
-    ("trips", "trips.csv"),
-    ("stop_times", "stop_times.csv"),
-    ("frequencies", "frequencies.csv"),
-    ("shapes", "shapes.csv"),
+CITIES_TABLE = f"{ICEBERG_CATALOG}.gtfs_static.cities"
+
+GTFS_TABLES: list[tuple[str, str, StructType]] = [
+    (
+        "agencies",
+        "agency.csv",
+        StructType(
+            [
+                StructField("agency_id", StringType(), True),
+                StructField("agency_name", StringType(), True),
+                StructField("agency_url", StringType(), True),
+                StructField("agency_phone", StringType(), True),
+                StructField("agency_timezone", StringType(), True),
+            ]
+        ),
+    ),
+    (
+        "calendar",
+        "calendar.csv",
+        StructType(
+            [
+                StructField("service_id", StringType(), True),
+                StructField("monday", IntegerType(), True),
+                StructField("tuesday", IntegerType(), True),
+                StructField("wednesday", IntegerType(), True),
+                StructField("thursday", IntegerType(), True),
+                StructField("friday", IntegerType(), True),
+                StructField("saturday", IntegerType(), True),
+                StructField("sunday", IntegerType(), True),
+                StructField("start_date", StringType(), True),
+                StructField("end_date", StringType(), True),
+                StructField("service_name", StringType(), True),
+            ]
+        ),
+    ),
+    (
+        "calendar_dates",
+        "calendar_dates.csv",
+        StructType(
+            [
+                StructField("service_id", StringType(), True),
+                StructField("date", StringType(), True),
+                StructField("exception_type", IntegerType(), True),
+            ]
+        ),
+    ),
+    (
+        "routes",
+        "routes.csv",
+        StructType(
+            [
+                StructField("route_id", StringType(), True),
+                StructField("agency_id", StringType(), True),
+                StructField("route_short_name", StringType(), True),
+                StructField("route_long_name", StringType(), True),
+                StructField("route_type", IntegerType(), True),
+                StructField("transport_type", StringType(), True),
+                StructField("circular", IntegerType(), True),
+                StructField("urban", IntegerType(), True),
+                StructField("night", IntegerType(), True),
+            ]
+        ),
+    ),
+    (
+        "stops",
+        "stops.csv",
+        StructType(
+            [
+                StructField("stop_id", StringType(), True),
+                StructField("stop_code", StringType(), True),
+                StructField("stop_name", StringType(), True),
+                StructField("stop_lat", DoubleType(), True),
+                StructField("stop_lon", DoubleType(), True),
+                StructField("location_type", IntegerType(), True),
+                StructField("wheelchair_boarding", IntegerType(), True),
+                StructField("transport_type", StringType(), True),
+            ]
+        ),
+    ),
+    (
+        "trips",
+        "trips.csv",
+        StructType(
+            [
+                StructField("route_id", StringType(), True),
+                StructField("service_id", StringType(), True),
+                StructField("trip_id", StringType(), True),
+                StructField("direction_id", IntegerType(), True),
+                StructField("shape_id", StringType(), True),
+            ]
+        ),
+    ),
+    (
+        "stop_times",
+        "stop_times.csv",
+        StructType(
+            [
+                StructField("trip_id", StringType(), True),
+                StructField("arrival_time", StringType(), True),
+                StructField("departure_time", StringType(), True),
+                StructField("stop_id", StringType(), True),
+                StructField("stop_sequence", IntegerType(), True),
+                StructField("shape_id", StringType(), True),
+                StructField("shape_dist_traveled", DoubleType(), True),
+            ]
+        ),
+    ),
+    (
+        "frequencies",
+        "frequencies.csv",
+        StructType(
+            [
+                StructField("trip_id", StringType(), True),
+                StructField("start_time", StringType(), True),
+                StructField("end_time", StringType(), True),
+                StructField("headway_secs", IntegerType(), True),
+                StructField("exact_times", IntegerType(), True),
+            ]
+        ),
+    ),
+    (
+        "shapes",
+        "shapes.csv",
+        StructType(
+            [
+                StructField("shape_id", StringType(), True),
+                StructField("shape_pt_lat", DoubleType(), True),
+                StructField("shape_pt_lon", DoubleType(), True),
+                StructField("shape_pt_sequence", IntegerType(), True),
+                StructField("shape_dist_traveled", DoubleType(), True),
+            ]
+        ),
+    ),
 ]
 
-TABLE_COLUMNS_SQL = """
-SELECT column_name
-FROM information_schema.columns
-WHERE table_schema = 'public'
-  AND table_name = %s
-  AND column_name NOT IN ('city_id', 'geom')
-ORDER BY ordinal_position
-"""
+SPARK_SQL_TYPE_MAP = {
+    StringType: "STRING",
+    IntegerType: "INT",
+    DoubleType: "DOUBLE",
+}
 
 
 def download_gtfs(city: CityConfig) -> Path:
-    """Download a city's GTFS static archive and extract CSV files."""
+    """Скачивает ZIP-архив GTFS Static города и распаковывает CSV-файлы."""
     assert city.gtfs_static_url is not None
     zip_path = BASE_DIR / "data" / f"gtfs_{city.city_id}.zip"
     gtfs_dir = BASE_DIR / "data" / f"gtfs_{city.city_id}"
@@ -55,61 +186,99 @@ def download_gtfs(city: CityConfig) -> Path:
     return gtfs_dir
 
 
-def _load_csv(cur: psycopg.Cursor, city_id: str, table: str, csv_path: Path) -> None:
-    """Delete city's previous rows and bulk-load a GTFS CSV file via COPY."""
-    cur.execute(f"DELETE FROM {table} WHERE city_id = %s", (city_id,))
+def _ensure_gtfs_tables(spark: SparkSession) -> None:
+    """Создаёт схему gtfs_static и таблицы в Iceberg, если их ещё нет."""
+    ensure_namespaces(spark)
+    spark.sql(
+        f"""
+        CREATE TABLE IF NOT EXISTS {CITIES_TABLE} (
+            city_id STRING,
+            timezone STRING
+        )
+        USING iceberg
+        """
+    )
+    for table_name, _, schema in GTFS_TABLES:
+        cols_ddl = ", ".join(f"{f.name} {SPARK_SQL_TYPE_MAP[type(f.dataType)]}" for f in schema.fields)
+        spark.sql(
+            f"""
+            CREATE TABLE IF NOT EXISTS {ICEBERG_CATALOG}.gtfs_static.{table_name} (
+                city_id STRING,
+                {cols_ddl}
+            )
+            USING iceberg
+            PARTITIONED BY (city_id)
+            """
+        )
+
+
+def _load_csv_to_iceberg(
+    spark: SparkSession,
+    city_id: str,
+    table_name: str,
+    schema: StructType,
+    csv_path: Path,
+) -> None:
+    """Удаляет старые строки города и загружает CSV-файл в таблицу Iceberg."""
+    full_table = f"{ICEBERG_CATALOG}.gtfs_static.{table_name}"
+    spark.sql(f"DELETE FROM {full_table} WHERE city_id = '{city_id}'")
     if not csv_path.exists():
-        print(f"[{city_id}] Skipped {table} ({csv_path.name} not found)")
+        print(f"[{city_id}] Skipped {table_name} ({csv_path.name} not found)")
         return
 
-    cur.execute(TABLE_COLUMNS_SQL, (table,))
-    table_cols = [row[0] for row in cur.fetchall()]
+    raw_df = spark.read.option("header", "true").option("encoding", "UTF-8").csv(str(csv_path))
+    existing_cols = set(raw_df.columns)
+    projected_cols = [F.lit(city_id).cast(StringType()).alias("city_id")]
+    for field in schema.fields:
+        if field.name in existing_cols:
+            col_expr = F.nullif(F.trim(F.col(field.name)), F.lit("")).cast(field.dataType)
+        else:
+            col_expr = F.lit(None).cast(field.dataType)
+        projected_cols.append(col_expr.alias(field.name))
 
-    with csv_path.open("r", encoding="utf-8-sig", newline="") as f:
-        reader = csv.DictReader(f)
-        csv_cols = set(reader.fieldnames or [])
-        cols = [col for col in table_cols if col in csv_cols]
-        col_list = ", ".join(cols)
-        sql = f"COPY {table} (city_id, {col_list}) FROM STDIN"
-        with cur.copy(sql) as copy:
-            for row in reader:
-                copy.write_row((city_id, *(row[col] or None for col in cols)))
-
-    print(f"[{city_id}] Loaded {table} from {csv_path.name}")
+    out_df = raw_df.select(*projected_cols)
+    out_df.writeTo(full_table).append()
+    print(f"[{city_id}] Loaded {table_name} into Iceberg from {csv_path.name}")
 
 
-def load_gtfs(city: CityConfig, gtfs_dir: Path) -> None:
-    """Load extracted GTFS CSV files for one city into PostgreSQL."""
-    with psycopg.connect(**DB_PARAMS) as conn, conn.cursor() as cur:
-        cur.execute(
+def load_gtfs(city: CityConfig, gtfs_dir: Path, spark: SparkSession | None = None) -> None:
+    """Загружает GTFS Static одного города в Iceberg и пересчитывает геометрию треков/остановок."""
+    own_spark = spark is None
+    active_spark = spark or create_spark_session("TransitPulseGTFSStatic")
+    try:
+        _ensure_gtfs_tables(active_spark)
+        city_df = active_spark.createDataFrame([(city.city_id, city.timezone)], schema="city_id STRING, timezone STRING")
+        city_df.createOrReplaceTempView("city_upsert")
+        active_spark.sql(
+            f"""
+            MERGE INTO {CITIES_TABLE} AS target
+            USING city_upsert AS source
+            ON target.city_id = source.city_id
+            WHEN MATCHED THEN UPDATE SET target.timezone = source.timezone
+            WHEN NOT MATCHED THEN INSERT *
             """
-            INSERT INTO cities (city_id, timezone)
-            VALUES (%s, %s)
-            ON CONFLICT (city_id) DO UPDATE SET timezone = EXCLUDED.timezone
-            """,
-            (city.city_id, city.timezone),
         )
-        for table, filename in TABLES:
-            _load_csv(cur, city.city_id, table, gtfs_dir / filename)
 
-        cur.execute(
-            """
-            UPDATE stops
-            SET geom = ST_SetSRID(ST_MakePoint(stop_lon, stop_lat), 4326)::geography
-            WHERE city_id = %s AND stop_lat IS NOT NULL AND stop_lon IS NOT NULL
-            """,
-            (city.city_id,),
-        )
-        print(f"[{city.city_id}] Updated stops.geom")
+        for table_name, filename, schema in GTFS_TABLES:
+            _load_csv_to_iceberg(active_spark, city.city_id, table_name, schema, gtfs_dir / filename)
+
+        rebuild_route_geometry(active_spark, city_id=city.city_id)
+    finally:
+        if own_spark:
+            active_spark.stop()
 
 
 def main() -> None:
-    """Download and load GTFS static feeds for all configured cities."""
-    for city in load_cities().values():
-        if not city.gtfs_static_url:
-            continue
-        gtfs_dir = download_gtfs(city)
-        load_gtfs(city, gtfs_dir)
+    """Скачивает и загружает GTFS Static всех настроенных городов в Iceberg."""
+    spark = create_spark_session("TransitPulseGTFSStatic")
+    try:
+        for city in load_cities().values():
+            if not city.gtfs_static_url:
+                continue
+            gtfs_dir = download_gtfs(city)
+            load_gtfs(city, gtfs_dir, spark=spark)
+    finally:
+        spark.stop()
 
 
 if __name__ == "__main__":

@@ -1,93 +1,43 @@
+from __future__ import annotations
+
 import argparse
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-import psycopg
+from pyspark.sql import SparkSession
+from pyspark.sql import functions as F
+from pyspark.sql.types import IntegerType, LongType, StringType, StructField, StructType
+from shapely.geometry import LineString
 
-from src.config import DB_PARAMS
+from src.config import ICEBERG_CATALOG
+from src.lakehouse.geometry import line_from_wkt, project_point
+from src.lakehouse.spark_session import create_spark_session, ensure_namespaces
 
 MSK_TZ = ZoneInfo("Europe/Moscow")
 
-MAX_DIST_DEG = 0.0015  # ~85-165 м от линии трека (в 18x быстрее geography)
+MAX_DIST_DEG = 0.0015  # ~85-165 м от линии трека
 MAX_JUMP_POS = 0.15    # Скачок > 15% маршрута — вероятный телепорт GPS
 MAX_JUMP_SEC = 120     # Окно (2 мин), в котором скачок считается телепортом
 
-LOAD_TRIPS_SQL = """
-SELECT t.id, t.city_id, t.route_id, t.vehicle_id, t.direction_id, t.start_ts, t.end_ts
-FROM fct_trips t
-WHERE (%s::varchar IS NULL OR t.route_id = %s)
-  AND NOT EXISTS (
-      SELECT 1 FROM fct_stop_arrivals a WHERE a.trip_id = t.id
-  )
-ORDER BY t.city_id, t.route_id, t.start_ts
-"""
+FCT_TRIPS_TABLE = f"{ICEBERG_CATALOG}.facts.fct_trips"
+FCT_ARRIVALS_TABLE = f"{ICEBERG_CATALOG}.facts.fct_stop_arrivals"
+SILVER_PINGS_TABLE = f"{ICEBERG_CATALOG}.silver.vehicle_positions"
+ROUTE_TRACKS_TABLE = f"{ICEBERG_CATALOG}.silver.route_tracks"
+ROUTE_STOPS_TABLE = f"{ICEBERG_CATALOG}.silver.route_stops"
 
-LOAD_STOPS_SQL = """
-WITH main_tracks AS (
-    SELECT DISTINCT ON (direction_id)
-        direction_id,
-        shape_id
-    FROM route_tracks
-    WHERE city_id = %s AND route_id = %s
-    ORDER BY direction_id, length_m DESC
+FCT_ARRIVALS_SCHEMA = StructType(
+    [
+        StructField("city_id", StringType(), False),
+        StructField("trip_id", LongType(), False),
+        StructField("route_id", StringType(), False),
+        StructField("direction_id", IntegerType(), False),
+        StructField("vehicle_id", StringType(), False),
+        StructField("stop_id", StringType(), False),
+        StructField("arrival_ts", LongType(), False),
+    ]
 )
-SELECT rs.direction_id, rs.stop_id, rs.stop_pos
-FROM route_stops rs
-JOIN main_tracks mt
-    ON mt.direction_id = rs.direction_id
-   AND mt.shape_id = rs.shape_id
-WHERE rs.city_id = %s AND rs.route_id = %s
-ORDER BY rs.direction_id, rs.stop_pos
-"""
-
-LOAD_TRIP_PINGS_SQL = """
-WITH track AS (
-    SELECT geom
-    FROM route_tracks
-    WHERE city_id = %s AND route_id = %s AND direction_id = %s
-    ORDER BY length_m DESC
-    LIMIT 1
-),
-clean_pings AS (
-    SELECT DISTINCT ON (event_ts)
-        event_ts,
-        geom
-    FROM vehicle_positions
-    WHERE city_id = %s
-      AND route_id = %s
-      AND vehicle_id = %s
-      AND event_ts BETWEEN %s AND %s
-    ORDER BY event_ts, ingested_at
-)
-SELECT
-    c.event_ts,
-    ST_LineLocatePoint(t.geom, c.geom::geometry) AS pos
-FROM clean_pings c
-CROSS JOIN track t
-WHERE ST_DWithin(t.geom, c.geom::geometry, %s)
-ORDER BY c.event_ts
-"""
-
-INSERT_ARRIVAL_SQL = """
-INSERT INTO fct_stop_arrivals (
-    city_id, trip_id, route_id, direction_id, vehicle_id, stop_id, arrival_ts
-)
-VALUES (%s, %s, %s, %s, %s, %s, %s)
-ON CONFLICT (trip_id, stop_id) DO NOTHING
-"""
-
-SAMPLE_ARRIVALS_SQL = """
-SELECT a.stop_id, s.stop_name, a.arrival_ts
-FROM fct_stop_arrivals a
-JOIN stops s
-    ON s.city_id = a.city_id
-   AND s.stop_id = a.stop_id
-WHERE a.trip_id = %s
-ORDER BY a.arrival_ts
-LIMIT 8
-"""
 
 
 @dataclass(frozen=True)
@@ -124,51 +74,25 @@ class StopArrival:
     arrival_ts: int
 
 
-def load_unprocessed_trips(
-    conn: psycopg.Connection,
-    route_id: str | None = None,
-) -> list[TripRow]:
-    """Загружает рейсы из fct_trips, для которых ещё не рассчитаны прибытия."""
-    with conn.cursor() as cur:
-        cur.execute(LOAD_TRIPS_SQL, (route_id, route_id))
-        return [
-            TripRow(int(tid), c_id, r_id, v_id, int(d_id), int(s_ts), int(e_ts))
-            for tid, c_id, r_id, v_id, d_id, s_ts, e_ts in cur.fetchall()
-        ]
-
-
-def load_route_stops(
-    conn: psycopg.Connection,
-    city_id: str,
-    route_id: str,
-) -> dict[int, list[RouteStop]]:
-    """Загружает упорядоченный список остановок для каждого направления маршрута."""
-    stops_by_dir: dict[int, list[RouteStop]] = defaultdict(list)
-    with conn.cursor() as cur:
-        cur.execute(LOAD_STOPS_SQL, (city_id, route_id, city_id, route_id))
-        for direction_id, stop_id, stop_pos in cur.fetchall():
-            stops_by_dir[int(direction_id)].append(RouteStop(stop_id, float(stop_pos)))
-    return dict(stops_by_dir)
-
-
-def load_trip_pings(conn: psycopg.Connection, trip: TripRow) -> list[tuple[int, float]]:
-    """Загружает очищенные пинги (event_ts, pos) для конкретного рейса."""
-    with conn.cursor() as cur:
-        cur.execute(
-            LOAD_TRIP_PINGS_SQL,
-            (
-                trip.city_id,
-                trip.route_id,
-                trip.direction_id,
-                trip.city_id,
-                trip.route_id,
-                trip.vehicle_id,
-                trip.start_ts,
-                trip.end_ts,
-                MAX_DIST_DEG,
-            ),
+def ensure_arrivals_table(spark: SparkSession) -> None:
+    """Создаёт таблицу фактов fct_stop_arrivals в Iceberg, если её ещё нет."""
+    ensure_namespaces(spark)
+    spark.sql(
+        f"""
+        CREATE TABLE IF NOT EXISTS {FCT_ARRIVALS_TABLE} (
+            city_id STRING,
+            trip_id BIGINT,
+            route_id STRING,
+            direction_id INT,
+            vehicle_id STRING,
+            stop_id STRING,
+            arrival_ts BIGINT,
+            created_at TIMESTAMP
         )
-        return [(int(ts), float(pos)) for ts, pos in cur.fetchall()]
+        USING iceberg
+        PARTITIONED BY (city_id)
+        """
+    )
 
 
 def interpolate_arrivals(
@@ -217,25 +141,164 @@ def interpolate_arrivals(
     return arrivals
 
 
-def save_arrivals(conn: psycopg.Connection, arrivals: list[StopArrival]) -> None:
-    """Сохраняет прибытия в fct_stop_arrivals пакетом без дублей."""
-    if not arrivals:
-        return
+def _load_unprocessed_trips(spark: SparkSession, route_id: str | None = None) -> list[TripRow]:
+    """Загружает рейсы из fct_trips, для которых ещё не рассчитаны прибытия."""
+    if not spark.catalog.tableExists(FCT_TRIPS_TABLE):
+        return []
 
-    rows = [
-        (
-            item.city_id,
-            item.trip_id,
-            item.route_id,
-            item.direction_id,
-            item.vehicle_id,
-            item.stop_id,
-            item.arrival_ts,
+    trips_df = spark.table(FCT_TRIPS_TABLE)
+    if route_id is not None:
+        trips_df = trips_df.filter(F.col("route_id") == route_id)
+
+    arrivals_df = spark.table(FCT_ARRIVALS_TABLE).select("trip_id").distinct()
+    pending_df = trips_df.join(arrivals_df, trips_df["id"] == arrivals_df["trip_id"], how="left_anti")
+
+    rows = pending_df.orderBy("city_id", "route_id", "start_ts").collect()
+    return [
+        TripRow(
+            trip_id=int(r.id),
+            city_id=str(r.city_id),
+            route_id=str(r.route_id),
+            vehicle_id=str(r.vehicle_id),
+            direction_id=int(r.direction_id),
+            start_ts=int(r.start_ts),
+            end_ts=int(r.end_ts),
         )
-        for item in arrivals
+        for r in rows
     ]
-    with conn.cursor() as cur:
-        cur.executemany(INSERT_ARRIVAL_SQL, rows)
+
+
+def _load_geometry_and_stops(
+    spark: SparkSession,
+) -> tuple[dict[tuple[str, str, int], LineString], dict[tuple[str, str, int], list[RouteStop]]]:
+    """Загружает главные треки (WKT -> LineString) и остановки направлений из Iceberg Silver."""
+    if not spark.catalog.tableExists(ROUTE_TRACKS_TABLE) or not spark.catalog.tableExists(ROUTE_STOPS_TABLE):
+        return {}, {}
+
+    main_tracks_rows = spark.sql(
+        f"""
+        WITH ranked AS (
+            SELECT
+                city_id,
+                route_id,
+                direction_id,
+                shape_id,
+                wkt,
+                ROW_NUMBER() OVER (
+                    PARTITION BY city_id, route_id, direction_id
+                    ORDER BY length_m DESC
+                ) AS rn
+            FROM {ROUTE_TRACKS_TABLE}
+        )
+        SELECT city_id, route_id, direction_id, shape_id, wkt
+        FROM ranked
+        WHERE rn = 1
+        """
+    ).collect()
+
+    lines: dict[tuple[str, str, int], LineString] = {}
+    main_shapes: dict[tuple[str, str, int], str] = {}
+    for r in main_tracks_rows:
+        key = (str(r.city_id), str(r.route_id), int(r.direction_id))
+        lines[key] = line_from_wkt(str(r.wkt))
+        main_shapes[key] = str(r.shape_id)
+
+    stops_rows = spark.sql(
+        f"""
+        SELECT city_id, route_id, direction_id, shape_id, stop_id, stop_pos
+        FROM {ROUTE_STOPS_TABLE}
+        ORDER BY city_id, route_id, direction_id, stop_pos
+        """
+    ).collect()
+
+    stops_by_dir: dict[tuple[str, str, int], list[RouteStop]] = defaultdict(list)
+    for r in stops_rows:
+        key = (str(r.city_id), str(r.route_id), int(r.direction_id))
+        if main_shapes.get(key) == str(r.shape_id):
+            stops_by_dir[key].append(RouteStop(str(r.stop_id), float(r.stop_pos)))
+
+    return lines, dict(stops_by_dir)
+
+
+def _save_arrivals_iceberg(spark: SparkSession, arrivals: list[StopArrival]) -> int:
+    """Сохраняет прибытия в fct_stop_arrivals через Iceberg MERGE INTO."""
+    if not arrivals:
+        return 0
+
+    before_cnt = spark.table(FCT_ARRIVALS_TABLE).count()
+    rows = [
+        (a.city_id, a.trip_id, a.route_id, a.direction_id, a.vehicle_id, a.stop_id, a.arrival_ts)
+        for a in arrivals
+    ]
+    df = spark.createDataFrame(rows, schema=FCT_ARRIVALS_SCHEMA).withColumn("created_at", F.current_timestamp())
+    df.createOrReplaceTempView("new_arrivals_stage")
+    spark.sql(
+        f"""
+        MERGE INTO {FCT_ARRIVALS_TABLE} AS target
+        USING new_arrivals_stage AS source
+        ON target.trip_id = source.trip_id
+           AND target.stop_id = source.stop_id
+        WHEN NOT MATCHED THEN INSERT *
+        """
+    )
+    after_cnt = spark.table(FCT_ARRIVALS_TABLE).count()
+    return int(after_cnt - before_cnt)
+
+
+def run_detect_arrivals(
+    spark: SparkSession,
+    route_id: str | None = None,
+) -> tuple[dict[str, int], list[TripRow]]:
+    """Рассчитывает и сохраняет прибытия на остановки для необработанных рейсов в Iceberg."""
+    ensure_arrivals_table(spark)
+    trips = _load_unprocessed_trips(spark, route_id=route_id)
+    if not trips:
+        print("No unprocessed trips found; skipping detect_arrivals")
+        return {"trips_processed": 0, "routes": 0, "saved": 0}, []
+
+    lines, stops_by_dir = _load_geometry_and_stops(spark)
+    min_start = min(t.start_ts for t in trips)
+    max_end = max(t.end_ts for t in trips)
+
+    trip_keys = {(t.city_id, t.route_id, t.vehicle_id) for t in trips}
+    pings_df = (
+        spark.table(SILVER_PINGS_TABLE)
+        .filter((F.col("event_ts") >= min_start) & (F.col("event_ts") <= max_end))
+        .select("city_id", "route_id", "vehicle_id", "event_ts", "lon", "lat")
+    )
+    if route_id is not None:
+        pings_df = pings_df.filter(F.col("route_id") == route_id)
+
+    pings_by_vehicle: dict[tuple[str, str, str], list[tuple[int, float, float]]] = defaultdict(list)
+    for r in pings_df.orderBy("event_ts").toLocalIterator():
+        v_key = (str(r.city_id), str(r.route_id), str(r.vehicle_id))
+        if v_key in trip_keys:
+            pings_by_vehicle[v_key].append((int(r.event_ts), float(r.lon), float(r.lat)))
+
+    all_arrivals: list[StopArrival] = []
+    routes_seen: set[tuple[str, str]] = set()
+    for trip in trips:
+        dir_key = (trip.city_id, trip.route_id, trip.direction_id)
+        line = lines.get(dir_key)
+        stops = stops_by_dir.get(dir_key, [])
+        if line is None or not stops:
+            continue
+
+        raw_pings = pings_by_vehicle.get((trip.city_id, trip.route_id, trip.vehicle_id), [])
+        projected_pings: list[tuple[int, float]] = []
+        for ts, lon, lat in raw_pings:
+            if trip.start_ts <= ts <= trip.end_ts:
+                pos = project_point(line, lon, lat, MAX_DIST_DEG)
+                if pos is not None:
+                    projected_pings.append((ts, pos))
+
+        arrivals = interpolate_arrivals(trip, projected_pings, stops)
+        all_arrivals.extend(arrivals)
+        routes_seen.add((trip.city_id, trip.route_id))
+
+    saved = _save_arrivals_iceberg(spark, all_arrivals)
+    stats = {"trips_processed": len(trips), "routes": len(routes_seen), "saved": saved}
+    return stats, trips
 
 
 def format_time(ts: int) -> str:
@@ -245,7 +308,7 @@ def format_time(ts: int) -> str:
 
 def parse_args() -> argparse.Namespace:
     """Разбирает аргументы командной строки."""
-    parser = argparse.ArgumentParser(description="Интерполяция прибытий на остановки для рейсов fct_trips.")
+    parser = argparse.ArgumentParser(description="Интерполяция прибытий на остановки для рейсов fct_trips (Iceberg).")
     parser.add_argument("--route", type=str, default=None, help="Обработать только один route_id")
     return parser.parse_args()
 
@@ -253,44 +316,34 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     """Рассчитывает и сохраняет прибытия на остановки для необработанных рейсов."""
     args = parse_args()
-    stops_cache: dict[tuple[str, str], dict[int, list[RouteStop]]] = {}
-    routes_seen: set[tuple[str, str]] = set()
-
-    with psycopg.connect(**DB_PARAMS) as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT COUNT(*) FROM fct_stop_arrivals")
-            before_cnt = int(cur.fetchone()[0])
-
-        trips = load_unprocessed_trips(conn, args.route)
-        for trip in trips:
-            cache_key = (trip.city_id, trip.route_id)
-            if cache_key not in stops_cache:
-                stops_cache[cache_key] = load_route_stops(conn, trip.city_id, trip.route_id)
-
-            stops = stops_cache[cache_key].get(trip.direction_id, [])
-            pings = load_trip_pings(conn, trip)
-            arrivals = interpolate_arrivals(trip, pings, stops)
-            save_arrivals(conn, arrivals)
-            routes_seen.add(cache_key)
-        conn.commit()
-
-        with conn.cursor() as cur:
-            cur.execute("SELECT COUNT(*) FROM fct_stop_arrivals")
-            after_cnt = int(cur.fetchone()[0])
-
-        total_saved = after_cnt - before_cnt
-        print(f"Processed {len(trips)} new trips across {len(routes_seen)} routes, saved {total_saved} arrivals")
-
+    spark = create_spark_session("TransitPulseDetectArrivals")
+    try:
+        stats, trips = run_detect_arrivals(spark, route_id=args.route)
+        print(
+            f"Processed {stats['trips_processed']} new trips across {stats['routes']} routes, "
+            f"saved {stats['saved']} arrivals"
+        )
         if args.route and trips:
             first_trip = trips[0]
             print(
                 f"\nSample arrivals for trip_id={first_trip.trip_id} "
                 f"(city={first_trip.city_id}, veh={first_trip.vehicle_id}, dir={first_trip.direction_id}):"
             )
-            with conn.cursor() as cur:
-                cur.execute(SAMPLE_ARRIVALS_SQL, (first_trip.trip_id,))
-                for stop_id, stop_name, arrival_ts in cur.fetchall():
-                    print(f"  {format_time(int(arrival_ts))} | {stop_id:<6} | {stop_name}")
+            sample_rows = spark.sql(
+                f"""
+                SELECT a.stop_id, s.stop_name, a.arrival_ts
+                FROM {FCT_ARRIVALS_TABLE} a
+                JOIN {ICEBERG_CATALOG}.gtfs_static.stops s
+                    ON s.city_id = a.city_id AND s.stop_id = a.stop_id
+                WHERE a.trip_id = {first_trip.trip_id}
+                ORDER BY a.arrival_ts
+                LIMIT 8
+                """
+            ).collect()
+            for r in sample_rows:
+                print(f"  {format_time(int(r.arrival_ts))} | {r.stop_id:<6} | {r.stop_name}")
+    finally:
+        spark.stop()
 
 
 if __name__ == "__main__":

@@ -18,4 +18,4 @@ models:
     staging:
       +materialized: table
     marts:
-      +materialized: view
+      +materialized: table

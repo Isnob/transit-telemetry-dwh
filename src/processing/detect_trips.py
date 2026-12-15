@@ -1,13 +1,22 @@
+from __future__ import annotations
+
 import argparse
+import hashlib
 import time
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 from statistics import median
 from zoneinfo import ZoneInfo
 
-import psycopg
+from pyspark.sql import SparkSession, Window
+from pyspark.sql import functions as F
+from pyspark.sql.types import IntegerType, LongType, StringType, StructField, StructType
+from shapely.geometry import LineString
 
-from src.config import DB_PARAMS
+from src.config import ICEBERG_CATALOG
+from src.lakehouse.geometry import line_from_wkt, project_point
+from src.lakehouse.spark_session import create_spark_session, ensure_namespaces
 
 MSK_TZ = ZoneInfo("Europe/Moscow")
 
@@ -20,61 +29,24 @@ MAX_AVG_SPEED_MS = 18.0     # ~65 км/ч — потолок средней ск
 MIN_TRIP_POINTS = 10        # Минимум точек в реальном рейсе
 MAX_JUMP_POS = 0.15         # Скачок > 15% маршрута — вероятный телепорт GPS
 MAX_JUMP_SEC = 120          # Окно (2 мин), в котором скачок считается телепортом
-MAX_DIST_DEG = 0.0015       # ~85-165 м от линии трека (в 18x быстрее geography)
+MAX_DIST_DEG = 0.0015       # ~85-165 м от линии трека
 
-ACTIVE_ROUTES_SQL = """
-SELECT DISTINCT vp.city_id, vp.route_id
-FROM vehicle_positions vp
-JOIN route_tracks rt
-    ON rt.city_id = vp.city_id
-   AND rt.route_id = vp.route_id
-WHERE (%s::varchar IS NULL OR vp.route_id = %s)
-  AND (%s::bigint IS NULL OR vp.event_ts >= %s)
-ORDER BY vp.city_id, vp.route_id
-"""
+FCT_TRIPS_TABLE = f"{ICEBERG_CATALOG}.facts.fct_trips"
+SILVER_PINGS_TABLE = f"{ICEBERG_CATALOG}.silver.vehicle_positions"
+ROUTE_TRACKS_TABLE = f"{ICEBERG_CATALOG}.silver.route_tracks"
 
-QUERY_SQL = """
-WITH tracks AS (
-    SELECT DISTINCT ON (direction_id)
-        direction_id,
-        geom,
-        length_m
-    FROM route_tracks
-    WHERE city_id = %s AND route_id = %s
-    ORDER BY direction_id, length_m DESC
-),
-clean_pings AS (
-    SELECT DISTINCT ON (vehicle_id, event_ts)
-        vehicle_id,
-        event_ts,
-        geom
-    FROM vehicle_positions
-    WHERE city_id = %s
-      AND route_id = %s
-      AND vehicle_id IS NOT NULL
-      AND event_ts IS NOT NULL
-      AND (%s::bigint IS NULL OR event_ts >= %s)
-    ORDER BY vehicle_id, event_ts, ingested_at
+FCT_TRIPS_SCHEMA = StructType(
+    [
+        StructField("id", LongType(), False),
+        StructField("city_id", StringType(), False),
+        StructField("route_id", StringType(), False),
+        StructField("vehicle_id", StringType(), False),
+        StructField("direction_id", IntegerType(), False),
+        StructField("start_ts", LongType(), False),
+        StructField("end_ts", LongType(), False),
+        StructField("duration_sec", IntegerType(), False),
+    ]
 )
-SELECT
-    c.vehicle_id,
-    c.event_ts,
-    t.direction_id,
-    ST_LineLocatePoint(t.geom, c.geom::geometry) AS pos,
-    t.length_m
-FROM clean_pings c
-JOIN tracks t
-  ON ST_DWithin(t.geom, c.geom::geometry, %s)
-ORDER BY c.vehicle_id, c.event_ts, t.direction_id
-"""
-
-INSERT_TRIP_SQL = """
-INSERT INTO fct_trips (
-    city_id, route_id, vehicle_id, direction_id, start_ts, end_ts, duration_sec
-)
-VALUES (%s, %s, %s, %s, %s, %s, %s)
-ON CONFLICT (city_id, route_id, vehicle_id, direction_id, start_ts) DO NOTHING
-"""
 
 
 @dataclass(frozen=True)
@@ -97,6 +69,18 @@ class Trip:
     def duration_min(self) -> float:
         """Длительность рейса в минутах."""
         return self.duration_sec / 60
+
+    @property
+    def trip_id(self) -> int:
+        """Детерминированный 63-битный идентификатор рейса для Iceberg."""
+        return make_trip_id(self.city_id, self.route_id, self.vehicle_id, self.direction_id, self.start_ts)
+
+
+def make_trip_id(city_id: str, route_id: str, vehicle_id: str, direction_id: int, start_ts: int) -> int:
+    """Генерирует стабильный положительный BIGINT-ключ рейса по его бизнес-ключу."""
+    key = f"{city_id}:{route_id}:{vehicle_id}:{direction_id}:{start_ts}"
+    digest = hashlib.blake2b(key.encode("utf-8"), digest_size=8).digest()
+    return int.from_bytes(digest, "big") & ((1 << 63) - 1)
 
 
 def min_trip_sec_for_length(length_m: float) -> int:
@@ -149,59 +133,143 @@ class DirectionTracker:
         return finished_trip
 
 
-def load_active_routes(
-    conn: psycopg.Connection,
-    route_id: str | None = None,
-    since_ts: int | None = None,
-) -> list[tuple[str, str]]:
-    """Возвращает список (city_id, route_id), по которым есть пинги и геометрия трека."""
-    with conn.cursor() as cur:
-        cur.execute(ACTIVE_ROUTES_SQL, (route_id, route_id, since_ts, since_ts))
-        return [(str(c_id), str(r_id)) for c_id, r_id in cur.fetchall()]
+def ensure_trips_table(spark: SparkSession) -> None:
+    """Создаёт таблицу фактов fct_trips в Iceberg, если её ещё нет."""
+    ensure_namespaces(spark)
+    spark.sql(
+        f"""
+        CREATE TABLE IF NOT EXISTS {FCT_TRIPS_TABLE} (
+            id BIGINT,
+            city_id STRING,
+            route_id STRING,
+            vehicle_id STRING,
+            direction_id INT,
+            start_ts BIGINT,
+            end_ts BIGINT,
+            duration_sec INT,
+            created_at TIMESTAMP
+        )
+        USING iceberg
+        PARTITIONED BY (city_id)
+        """
+    )
 
 
-def detect_trips_for_route(
-    conn: psycopg.Connection,
-    city_id: str,
-    route_id: str,
-    since_ts: int | None = None,
-) -> list[Trip]:
-    """Читает пинги маршрута потоком по машинам и собирает список всех рейсов."""
-    trips: list[Trip] = []
-    current_vehicle: str | None = None
-    trackers: dict[int, DirectionTracker] = {}
+def _load_main_tracks(spark: SparkSession, route_id: str | None = None) -> dict[tuple[str, str], list[tuple[int, LineString, float]]]:
+    """Загружает самый длинный трек каждого направления для маршрутов из Iceberg Silver."""
+    if not spark.catalog.tableExists(ROUTE_TRACKS_TABLE):
+        return {}
 
-    with conn.cursor() as cur:
-        cur.execute(QUERY_SQL, (city_id, route_id, city_id, route_id, since_ts, since_ts, MAX_DIST_DEG))
-        for vehicle_id, ts, direction_id, pos, length_m in cur:
-            if vehicle_id != current_vehicle:
-                current_vehicle = vehicle_id
-                trackers = {}
+    df = spark.table(ROUTE_TRACKS_TABLE)
+    if route_id is not None:
+        df = df.filter(F.col("route_id") == route_id)
 
-            d_id = int(direction_id)
-            if d_id not in trackers:
-                trackers[d_id] = DirectionTracker(min_trip_sec_for_length(float(length_m)))
+    rank_win = Window.partitionBy("city_id", "route_id", "direction_id").orderBy(F.col("length_m").desc())
+    rows = (
+        df.withColumn("_rn", F.row_number().over(rank_win))
+        .filter(F.col("_rn") == 1)
+        .select("city_id", "route_id", "direction_id", "wkt", "length_m")
+        .collect()
+    )
 
-            finished = trackers[d_id].process_point(int(ts), float(pos))
-            if finished is not None:
-                start_ts, end_ts = finished
-                trips.append(Trip(city_id, route_id, vehicle_id, d_id, start_ts, end_ts))
-
-    trips.sort(key=lambda trip: (trip.vehicle_id, trip.start_ts))
-    return trips
+    tracks_by_route: dict[tuple[str, str], list[tuple[int, LineString, float]]] = defaultdict(list)
+    for r in rows:
+        tracks_by_route[(str(r.city_id), str(r.route_id))].append(
+            (int(r.direction_id), line_from_wkt(str(r.wkt)), float(r.length_m))
+        )
+    return dict(tracks_by_route)
 
 
-def save_trips(conn: psycopg.Connection, trips: list[Trip]) -> None:
-    """Сохраняет рейсы в fct_trips пакетом без дублей."""
+def _save_trips_iceberg(spark: SparkSession, trips: list[Trip]) -> int:
+    """Сохраняет новые рейсы в fct_trips через Iceberg MERGE INTO и возвращает число вставленных строк."""
     if not trips:
-        return
+        return 0
 
+    before_cnt = spark.table(FCT_TRIPS_TABLE).count()
     rows = [
-        (t.city_id, t.route_id, t.vehicle_id, t.direction_id, t.start_ts, t.end_ts, t.duration_sec)
+        (t.trip_id, t.city_id, t.route_id, t.vehicle_id, t.direction_id, t.start_ts, t.end_ts, t.duration_sec)
         for t in trips
     ]
-    with conn.cursor() as cur:
-        cur.executemany(INSERT_TRIP_SQL, rows)
+    df = spark.createDataFrame(rows, schema=FCT_TRIPS_SCHEMA).withColumn("created_at", F.current_timestamp())
+    df.createOrReplaceTempView("new_trips_stage")
+    spark.sql(
+        f"""
+        MERGE INTO {FCT_TRIPS_TABLE} AS target
+        USING new_trips_stage AS source
+        ON target.city_id = source.city_id
+           AND target.route_id = source.route_id
+           AND target.vehicle_id = source.vehicle_id
+           AND target.direction_id = source.direction_id
+           AND target.start_ts = source.start_ts
+        WHEN NOT MATCHED THEN INSERT *
+        """
+    )
+    after_cnt = spark.table(FCT_TRIPS_TABLE).count()
+    return int(after_cnt - before_cnt)
+
+
+def run_detect_trips(
+    spark: SparkSession,
+    route_id: str | None = None,
+    since_ts: int | None = None,
+) -> tuple[dict[str, int], list[Trip]]:
+    """Нарезает GPS-пинги из Iceberg Silver на рейсы и сохраняет в fct_trips."""
+    ensure_trips_table(spark)
+    if not spark.catalog.tableExists(SILVER_PINGS_TABLE):
+        print("Silver pings table does not exist yet; skipping detect_trips")
+        return {"routes": 0, "found": 0, "saved": 0}, []
+
+    tracks_by_route = _load_main_tracks(spark, route_id=route_id)
+    if not tracks_by_route:
+        print("No route tracks found in Silver; skipping detect_trips")
+        return {"routes": 0, "found": 0, "saved": 0}, []
+
+    pings_df = spark.table(SILVER_PINGS_TABLE).select("city_id", "route_id", "vehicle_id", "event_ts", "lon", "lat")
+    if route_id is not None:
+        pings_df = pings_df.filter(F.col("route_id") == route_id)
+    if since_ts is not None:
+        pings_df = pings_df.filter(F.col("event_ts") >= since_ts)
+
+    pings_iter = pings_df.orderBy("city_id", "route_id", "vehicle_id", "event_ts").toLocalIterator()
+
+    all_trips: list[Trip] = []
+    routes_seen: set[tuple[str, str]] = set()
+    current_key: tuple[str, str, str] | None = None
+    trackers: dict[int, DirectionTracker] = {}
+
+    for row in pings_iter:
+        c_id = str(row.city_id)
+        r_id = str(row.route_id)
+        v_id = str(row.vehicle_id)
+        route_tracks = tracks_by_route.get((c_id, r_id))
+        if not route_tracks:
+            continue
+
+        routes_seen.add((c_id, r_id))
+        veh_key = (c_id, r_id, v_id)
+        if veh_key != current_key:
+            current_key = veh_key
+            trackers = {}
+
+        ts = int(row.event_ts)
+        lon = float(row.lon)
+        lat = float(row.lat)
+
+        for d_id, line, length_m in route_tracks:
+            pos = project_point(line, lon, lat, MAX_DIST_DEG)
+            if pos is None:
+                continue
+            if d_id not in trackers:
+                trackers[d_id] = DirectionTracker(min_trip_sec_for_length(length_m))
+            finished = trackers[d_id].process_point(ts, pos)
+            if finished is not None:
+                start_ts, end_ts = finished
+                all_trips.append(Trip(c_id, r_id, v_id, d_id, start_ts, end_ts))
+
+    all_trips.sort(key=lambda trip: (trip.city_id, trip.route_id, trip.vehicle_id, trip.start_ts))
+    saved = _save_trips_iceberg(spark, all_trips)
+    stats = {"routes": len(routes_seen), "found": len(all_trips), "saved": saved}
+    return stats, all_trips
 
 
 def format_time(ts: int) -> str:
@@ -223,7 +291,7 @@ def print_report(trips: list[Trip]) -> None:
 
 def parse_args() -> argparse.Namespace:
     """Разбирает аргументы командной строки."""
-    parser = argparse.ArgumentParser(description="Детектор полных рейсов по пингам GTFS-RT.")
+    parser = argparse.ArgumentParser(description="Детектор полных рейсов по пингам GTFS-RT (Iceberg + Shapely).")
     parser.add_argument("--route", type=str, default=None, help="Обработать только один route_id")
     parser.add_argument(
         "--since-hours",
@@ -235,36 +303,22 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
-    """Запускает поиск рейсов по всем городам/маршрутам и сохраняет в fct_trips."""
+    """Запускает поиск рейсов по всем городам/маршрутам и сохраняет в Iceberg fct_trips."""
     args = parse_args()
     since_ts = int(time.time() - args.since_hours * 3600) if args.since_hours else None
 
-    all_trips: list[Trip] = []
-
-    with psycopg.connect(**DB_PARAMS) as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT COUNT(*) FROM fct_trips")
-            before_cnt = int(cur.fetchone()[0])
-
-        routes = load_active_routes(conn, args.route, since_ts)
-        for city_id, route_id in routes:
-            route_trips = detect_trips_for_route(conn, city_id, route_id, since_ts)
-            save_trips(conn, route_trips)
-            all_trips.extend(route_trips)
-        conn.commit()
-
-        with conn.cursor() as cur:
-            cur.execute("SELECT COUNT(*) FROM fct_trips")
-            after_cnt = int(cur.fetchone()[0])
-
-    total_saved = after_cnt - before_cnt
+    spark = create_spark_session("TransitPulseDetectTrips")
+    try:
+        stats, all_trips = run_detect_trips(spark, route_id=args.route, since_ts=since_ts)
+    finally:
+        spark.stop()
 
     if args.route and all_trips:
         print_report(all_trips)
 
-    skipped = len(all_trips) - total_saved
-    print(f"\nRoutes processed: {len(routes)}, Total trips found: {len(all_trips)}")
-    print(f"DB: saved {total_saved} new trips, skipped {skipped} duplicates")
+    skipped = stats["found"] - stats["saved"]
+    print(f"\nRoutes processed: {stats['routes']}, Total trips found: {stats['found']}")
+    print(f"Iceberg: saved {stats['saved']} new trips, skipped {skipped} duplicates")
     if all_trips:
         durations = [trip.duration_min for trip in all_trips]
         print(

@@ -34,6 +34,21 @@ KAFKA_BOOTSTRAP_SERVERS = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "localhost:9
 KAFKA_TOPIC_POSITIONS = os.environ.get("KAFKA_TOPIC_POSITIONS", "transit.gtfs_rt.vehicle_positions")
 KAFKA_TOPIC_DLQ = os.environ.get("KAFKA_TOPIC_DLQ", "transit.gtfs_rt.dlq")
 
+MINIO_ENDPOINT = os.environ.get("MINIO_ENDPOINT", "http://localhost:9000")
+MINIO_ROOT_USER = os.environ.get("MINIO_ROOT_USER", "minioadmin")
+MINIO_ROOT_PASSWORD = os.environ.get("MINIO_ROOT_PASSWORD", "minioadmin")
+MINIO_BUCKET = os.environ.get("MINIO_BUCKET", "warehouse")
+
+ICEBERG_REST_URI = os.environ.get("ICEBERG_REST_URI", "http://localhost:8181")
+ICEBERG_CATALOG = os.environ.get("TRINO_CATALOG", "iceberg")
+ICEBERG_WAREHOUSE = f"s3://{MINIO_BUCKET}/"
+
+TRINO_HOST = os.environ.get("TRINO_HOST", "localhost")
+TRINO_PORT = int(os.environ.get("TRINO_PORT", "8081"))
+TRINO_USER = os.environ.get("TRINO_USER", "transit")
+TRINO_CATALOG = os.environ.get("TRINO_CATALOG", "iceberg")
+TRINO_SCHEMA = os.environ.get("TRINO_SCHEMA", "dwh")
+
 
 @dataclass(frozen=True)
 class BoundingBox:

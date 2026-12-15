@@ -143,6 +143,37 @@ services:
       CATALOG_JDBC_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     mem_limit: 512m
 
+  spark:
+    build:
+      context: .
+      dockerfile: Dockerfile.spark
+    image: transit_spark:latest
+    container_name: transit_spark
+    profiles: ["lakehouse"]
+    command: ["sleep", "infinity"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+      iceberg-rest:
+        condition: service_started
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_TOPIC_POSITIONS: ${KAFKA_TOPIC_POSITIONS:-transit.gtfs_rt.vehicle_positions}
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
+      MINIO_BUCKET: ${MINIO_BUCKET:-warehouse}
+      ICEBERG_REST_URI: http://iceberg-rest:8181
+      ICEBERG_CATALOG: ${ICEBERG_CATALOG:-iceberg}
+    volumes:
+      - ./src:/app/src
+      - ./config:/app/config
+      - ./certs:/app/certs
+      - ./data:/app/data
+    mem_limit: 2g
+
   airflow:
     build:
       context: .

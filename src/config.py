@@ -57,6 +57,17 @@ class LakehouseConfig:
         return f"s3://{self.minio_bucket}/"
 
 
+@dataclass(frozen=True)
+class TrinoConfig:
+    """Параметры подключения к Trino."""
+
+    host: str
+    port: int
+    user: str
+    catalog: str
+    schema: str
+
+
 def get_db_params() -> dict[str, str | int]:
     """Читает параметры подключения к PostgreSQL из переменных окружения."""
     return {
@@ -86,6 +97,17 @@ def get_lakehouse_config() -> LakehouseConfig:
         minio_bucket=_require_env("MINIO_BUCKET"),
         iceberg_rest_uri=_require_env("ICEBERG_REST_URI"),
         iceberg_catalog=_require_env("ICEBERG_CATALOG"),
+    )
+
+
+def get_trino_config() -> TrinoConfig:
+    """Читает параметры подключения к Trino из переменных окружения."""
+    return TrinoConfig(
+        host=_require_env("TRINO_HOST"),
+        port=int(_require_env("TRINO_PORT")),
+        user=_require_env("TRINO_USER"),
+        catalog=_require_env("TRINO_CATALOG"),
+        schema=_require_env("TRINO_SCHEMA"),
     )
 
 

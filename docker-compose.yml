@@ -143,6 +143,28 @@ services:
       CATALOG_JDBC_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     mem_limit: 512m
 
+  trino:
+    image: trinodb/trino:468
+    container_name: transit_trino
+    profiles: ["lakehouse"]
+    restart: unless-stopped
+    ports:
+      - "${TRINO_PORT:-8081}:8080"
+    depends_on:
+      iceberg-rest:
+        condition: service_started
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      ICEBERG_REST_URI: http://iceberg-rest:8181
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
+      MINIO_BUCKET: ${MINIO_BUCKET:-warehouse}
+    volumes:
+      - ./config/trino/catalog:/etc/trino/catalog
+    mem_limit: 2g
+
   spark:
     build:
       context: .

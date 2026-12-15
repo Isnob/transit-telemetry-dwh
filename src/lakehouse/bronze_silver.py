@@ -28,18 +28,11 @@ DEFAULT_BRONZE_CHECKPOINT_DIR = BASE_DIR / "data" / "checkpoints" / "kafka_to_br
 DEFAULT_SILVER_CHECKPOINT_DIR = BASE_DIR / "data" / "checkpoints" / "bronze_to_silver"
 
 
-def _table_names(catalog: str) -> tuple[str, str]:
-    """Возвращает полные имена Iceberg-таблиц Bronze и Silver в заданном каталоге."""
-    return (
-        f"{catalog}.bronze.vehicle_positions_raw",
-        f"{catalog}.silver.vehicle_positions",
-    )
-
-
 def ensure_bronze_silver_tables(spark: SparkSession, catalog: str) -> tuple[str, str]:
     """Создаёт Iceberg-таблицы Bronze и Silver для GPS-пингов, если их ещё нет."""
     ensure_namespaces(spark, catalog)
-    bronze_table, silver_table = _table_names(catalog)
+    bronze_table = f"{catalog}.bronze.vehicle_positions_raw"
+    silver_table = f"{catalog}.silver.vehicle_positions"
     for table in (bronze_table, silver_table):
         spark.sql(
             f"""
@@ -64,7 +57,7 @@ def ensure_bronze_silver_tables(spark: SparkSession, catalog: str) -> tuple[str,
 
 
 def parse_kafka_pings(raw_df: DataFrame) -> DataFrame:
-    """Парсит JSON-сообщения из Kafka и добавляет технические поля ingested_ts и dt."""
+    """Парсит JSON-сообщения из Kafka и добавляет технические поля ingested_ts и dt (UTC)."""
     return (
         raw_df.select(F.from_json(F.col("value").cast("string"), KAFKA_PAYLOAD_SCHEMA).alias("data"))
         .select("data.*")
@@ -98,86 +91,76 @@ def deduplicate_silver_pings(bronze_df: DataFrame) -> DataFrame:
     )
 
 
-def _append_bronze_batch(batch_df: DataFrame, batch_id: int, bronze_table: str) -> None:
-    """Записывает микробатч сырых событий из Kafka в Iceberg Bronze."""
-    if batch_df.isEmpty():
-        return
-
-    cached_df = batch_df.cache()
-    try:
-        bronze_count = cached_df.count()
-        cached_df.writeTo(bronze_table).append()
-        print(f"[kafka->bronze batch={batch_id}] Bronze appended: {bronze_count}")
-    finally:
-        cached_df.unpersist()
-
-
 def _merge_silver_batch(batch_df: DataFrame, batch_id: int, silver_table: str) -> None:
-    """Дедуплицирует микробатч из Bronze и сливает новые пинги в Iceberg Silver."""
+    """Дедуплицирует микробатч из Bronze и сливает новые пинги в Silver с partition pruning по dt."""
     if batch_df.isEmpty():
         return
 
-    silver_df = deduplicate_silver_pings(batch_df).cache()
-    try:
-        silver_count = silver_df.count()
-        if silver_count > 0:
-            silver_df.createOrReplaceTempView("silver_updates")
-            batch_df.sparkSession.sql(
-                f"""
-                MERGE INTO {silver_table} AS target
-                USING silver_updates AS source
-                ON target.city_id = source.city_id
-                   AND target.vehicle_id = source.vehicle_id
-                   AND target.event_ts = source.event_ts
-                WHEN NOT MATCHED THEN INSERT *
-                """
-            )
-        print(f"[bronze->silver batch={batch_id}] Silver merged: {silver_count}")
-    finally:
-        silver_df.unpersist()
+    silver_df = deduplicate_silver_pings(batch_df)
+    silver_df.createOrReplaceTempView("silver_updates")
+    batch_df.sparkSession.sql(
+        f"""
+        MERGE INTO {silver_table} AS target
+        USING silver_updates AS source
+        ON target.city_id = source.city_id
+           AND target.dt = source.dt
+           AND target.vehicle_id = source.vehicle_id
+           AND target.event_ts = source.event_ts
+        WHEN NOT MATCHED THEN INSERT *
+        """
+    )
+    print(f"[bronze->silver batch={batch_id}] Merged batch into {silver_table}")
 
 
-def run_kafka_to_bronze(checkpoint_dir: Path = DEFAULT_BRONZE_CHECKPOINT_DIR) -> None:
+def run_kafka_to_bronze(
+    checkpoint_dir: Path = DEFAULT_BRONZE_CHECKPOINT_DIR,
+    spark: SparkSession | None = None,
+) -> None:
     """Инкрементально читает Kafka (availableNow=True) и дописывает сырые события в Bronze."""
     lakehouse_cfg = get_lakehouse_config()
     kafka_cfg = get_kafka_config()
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
-    spark = create_spark_session("TransitPulseKafkaToBronze")
+    own_spark = spark is None
+    active_spark = spark or create_spark_session("TransitPulseKafkaToBronze")
     try:
-        bronze_table, _ = ensure_bronze_silver_tables(spark, lakehouse_cfg.iceberg_catalog)
+        bronze_table, _ = ensure_bronze_silver_tables(active_spark, lakehouse_cfg.iceberg_catalog)
         kafka_stream = (
-            spark.readStream.format("kafka")
+            active_spark.readStream.format("kafka")
             .option("kafka.bootstrap.servers", kafka_cfg.bootstrap_servers)
             .option("subscribe", kafka_cfg.topic_positions)
             .option("startingOffsets", "earliest")
             .option("failOnDataLoss", "false")
             .load()
         )
-        parsed_stream = parse_kafka_pings(kafka_stream)
         query = (
-            parsed_stream.writeStream.foreachBatch(
-                lambda df, bid: _append_bronze_batch(df, bid, bronze_table)
-            )
+            parse_kafka_pings(kafka_stream)
+            .writeStream.format("iceberg")
+            .outputMode("append")
             .option("checkpointLocation", str(checkpoint_dir))
             .trigger(availableNow=True)
-            .start()
+            .toTable(bronze_table)
         )
         query.awaitTermination()
     finally:
-        spark.stop()
+        if own_spark:
+            active_spark.stop()
 
 
-def run_bronze_to_silver(checkpoint_dir: Path = DEFAULT_SILVER_CHECKPOINT_DIR) -> None:
+def run_bronze_to_silver(
+    checkpoint_dir: Path = DEFAULT_SILVER_CHECKPOINT_DIR,
+    spark: SparkSession | None = None,
+) -> None:
     """Инкрементально читает новые снимки из Iceberg Bronze и сливает в Iceberg Silver (без Kafka)."""
     lakehouse_cfg = get_lakehouse_config()
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
-    spark = create_spark_session("TransitPulseBronzeToSilver")
+    own_spark = spark is None
+    active_spark = spark or create_spark_session("TransitPulseBronzeToSilver")
     try:
-        bronze_table, silver_table = ensure_bronze_silver_tables(spark, lakehouse_cfg.iceberg_catalog)
+        bronze_table, silver_table = ensure_bronze_silver_tables(active_spark, lakehouse_cfg.iceberg_catalog)
         bronze_stream = (
-            spark.readStream.format("iceberg")
+            active_spark.readStream.format("iceberg")
             .option("streaming-skip-overwrite-snapshots", "true")
             .option("streaming-skip-delete-snapshots", "true")
             .load(bronze_table)
@@ -192,16 +175,21 @@ def run_bronze_to_silver(checkpoint_dir: Path = DEFAULT_SILVER_CHECKPOINT_DIR) -
         )
         query.awaitTermination()
     finally:
-        spark.stop()
+        if own_spark:
+            active_spark.stop()
 
 
 def run_kafka_to_bronze_silver(
     bronze_checkpoint_dir: Path = DEFAULT_BRONZE_CHECKPOINT_DIR,
     silver_checkpoint_dir: Path = DEFAULT_SILVER_CHECKPOINT_DIR,
 ) -> None:
-    """Последовательно запускает два независимых шага: Kafka -> Bronze и Bronze -> Silver."""
-    run_kafka_to_bronze(bronze_checkpoint_dir)
-    run_bronze_to_silver(silver_checkpoint_dir)
+    """Последовательно запускает два независимых шага в одной SparkSession."""
+    spark = create_spark_session("TransitPulseBronzeSilver")
+    try:
+        run_kafka_to_bronze(bronze_checkpoint_dir, spark=spark)
+        run_bronze_to_silver(silver_checkpoint_dir, spark=spark)
+    finally:
+        spark.stop()
 
 
 def parse_args() -> argparse.Namespace:

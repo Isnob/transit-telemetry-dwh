@@ -5,6 +5,7 @@ from src.config import (
     get_db_params,
     get_kafka_config,
     get_lakehouse_config,
+    get_trino_config,
     load_cities,
 )
 
@@ -85,3 +86,20 @@ class TestEnvConfigLoaders:
         monkeypatch.delenv("ICEBERG_CATALOG", raising=False)
         with pytest.raises(RuntimeError, match="ICEBERG_CATALOG"):
             get_lakehouse_config()
+
+    def test_get_trino_config_reads_env_and_fails_when_missing(self, monkeypatch):
+        monkeypatch.setenv("TRINO_HOST", "trino")
+        monkeypatch.setenv("TRINO_PORT", "8080")
+        monkeypatch.setenv("TRINO_USER", "transit")
+        monkeypatch.setenv("TRINO_CATALOG", "iceberg")
+        monkeypatch.setenv("TRINO_SCHEMA", "dwh")
+
+        cfg = get_trino_config()
+        assert cfg.host == "trino"
+        assert cfg.port == 8080
+        assert cfg.catalog == "iceberg"
+        assert cfg.schema == "dwh"
+
+        monkeypatch.delenv("TRINO_SCHEMA", raising=False)
+        with pytest.raises(RuntimeError, match="TRINO_SCHEMA"):
+            get_trino_config()

@@ -22,17 +22,71 @@ def _load_dotenv(path: Path) -> None:
 
 _load_dotenv(BASE_DIR / ".env")
 
-DB_PARAMS = {
-    "host": os.environ.get("POSTGRES_HOST", "localhost"),
-    "port": int(os.environ.get("POSTGRES_PORT", "5432")),
-    "user": os.environ.get("POSTGRES_USER", "transit"),
-    "password": os.environ.get("POSTGRES_PASSWORD", "transit"),
-    "dbname": os.environ.get("POSTGRES_DB", "transit_dwh"),
-}
 
-KAFKA_BOOTSTRAP_SERVERS = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
-KAFKA_TOPIC_POSITIONS = os.environ.get("KAFKA_TOPIC_POSITIONS", "transit.gtfs_rt.vehicle_positions")
-KAFKA_TOPIC_DLQ = os.environ.get("KAFKA_TOPIC_DLQ", "transit.gtfs_rt.dlq")
+def _require_env(name: str) -> str:
+    """Возвращает значение обязательной переменной окружения или падает с понятной ошибкой."""
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise RuntimeError(f"Required environment variable {name} is not set")
+    return value
+
+
+@dataclass(frozen=True)
+class KafkaConfig:
+    """Параметры подключения к Kafka."""
+
+    bootstrap_servers: str
+    topic_positions: str
+    topic_dlq: str | None = None
+
+
+@dataclass(frozen=True)
+class LakehouseConfig:
+    """Параметры подключения к MinIO и Iceberg REST Catalog."""
+
+    minio_endpoint: str
+    minio_root_user: str
+    minio_root_password: str
+    minio_bucket: str
+    iceberg_rest_uri: str
+    iceberg_catalog: str
+
+    @property
+    def iceberg_warehouse(self) -> str:
+        """Возвращает S3-путь к корневой директории хранилища Iceberg."""
+        return f"s3://{self.minio_bucket}/"
+
+
+def get_db_params() -> dict[str, str | int]:
+    """Читает параметры подключения к PostgreSQL из переменных окружения."""
+    return {
+        "host": _require_env("POSTGRES_HOST"),
+        "port": int(_require_env("POSTGRES_PORT")),
+        "user": _require_env("POSTGRES_USER"),
+        "password": _require_env("POSTGRES_PASSWORD"),
+        "dbname": _require_env("POSTGRES_DB"),
+    }
+
+
+def get_kafka_config(*, require_dlq: bool = False) -> KafkaConfig:
+    """Читает параметры подключения к Kafka из переменных окружения."""
+    return KafkaConfig(
+        bootstrap_servers=_require_env("KAFKA_BOOTSTRAP_SERVERS"),
+        topic_positions=_require_env("KAFKA_TOPIC_POSITIONS"),
+        topic_dlq=_require_env("KAFKA_TOPIC_DLQ") if require_dlq else os.environ.get("KAFKA_TOPIC_DLQ") or None,
+    )
+
+
+def get_lakehouse_config() -> LakehouseConfig:
+    """Читает параметры MinIO и Iceberg REST Catalog из переменных окружения."""
+    return LakehouseConfig(
+        minio_endpoint=_require_env("MINIO_ENDPOINT"),
+        minio_root_user=_require_env("MINIO_ROOT_USER"),
+        minio_root_password=_require_env("MINIO_ROOT_PASSWORD"),
+        minio_bucket=_require_env("MINIO_BUCKET"),
+        iceberg_rest_uri=_require_env("ICEBERG_REST_URI"),
+        iceberg_catalog=_require_env("ICEBERG_CATALOG"),
+    )
 
 
 @dataclass(frozen=True)

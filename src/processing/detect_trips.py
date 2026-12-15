@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 
-from src.config import DB_PARAMS
+from src.config import get_db_params
 
 MSK_TZ = ZoneInfo("Europe/Moscow")
 
@@ -241,7 +241,7 @@ def main() -> None:
 
     all_trips: list[Trip] = []
 
-    with psycopg.connect(**DB_PARAMS) as conn:
+    with psycopg.connect(**get_db_params()) as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT COUNT(*) FROM fct_trips")
             before_cnt = int(cur.fetchone()[0])

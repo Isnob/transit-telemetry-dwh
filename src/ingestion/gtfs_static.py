@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 import psycopg
 
-from src.config import BASE_DIR, DB_PARAMS, CityConfig, load_cities
+from src.config import BASE_DIR, CityConfig, get_db_params, load_cities
 
 TABLES = [
     ("agencies", "agency.csv"),
@@ -80,7 +80,7 @@ def _load_csv(cur: psycopg.Cursor, city_id: str, table: str, csv_path: Path) -> 
 
 def load_gtfs(city: CityConfig, gtfs_dir: Path) -> None:
     """Load extracted GTFS CSV files for one city into PostgreSQL."""
-    with psycopg.connect(**DB_PARAMS) as conn, conn.cursor() as cur:
+    with psycopg.connect(**get_db_params()) as conn, conn.cursor() as cur:
         cur.execute(
             """
             INSERT INTO cities (city_id, timezone)

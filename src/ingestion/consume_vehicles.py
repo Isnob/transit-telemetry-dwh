@@ -3,7 +3,7 @@ import json
 import psycopg
 from confluent_kafka import Consumer, KafkaException
 
-from src.config import DB_PARAMS, KAFKA_BOOTSTRAP_SERVERS, KAFKA_TOPIC_POSITIONS
+from src.config import get_db_params, get_kafka_config
 
 GROUP_ID = "pg-vehicle-positions-writer"
 BATCH_SIZE = 500
@@ -47,16 +47,19 @@ def parse_message(raw_value: bytes) -> tuple | None:
 
 def main() -> None:
     """Читает батчи из Kafka, пишет в PostgreSQL и коммитит offset только после успеха."""
+    kafka_cfg = get_kafka_config()
+    db_params = get_db_params()
+
     consumer = Consumer(
         {
-            "bootstrap.servers": KAFKA_BOOTSTRAP_SERVERS,
+            "bootstrap.servers": kafka_cfg.bootstrap_servers,
             "group.id": GROUP_ID,
             "auto.offset.reset": "earliest",
             "enable.auto.commit": False,
         }
     )
-    consumer.subscribe([KAFKA_TOPIC_POSITIONS])
-    print(f"Subscribed to {KAFKA_TOPIC_POSITIONS} as {GROUP_ID}")
+    consumer.subscribe([kafka_cfg.topic_positions])
+    print(f"Subscribed to {kafka_cfg.topic_positions} as {GROUP_ID}")
 
     try:
         while True:
@@ -75,7 +78,7 @@ def main() -> None:
 
             if rows:
                 try:
-                    with psycopg.connect(**DB_PARAMS) as conn, conn.cursor() as cur:
+                    with psycopg.connect(**db_params) as conn, conn.cursor() as cur:
                         cur.executemany(INSERT_SQL, rows)
                     consumer.commit(asynchronous=False)
                     print(f"Inserted {len(rows)} rows into vehicle_positions")

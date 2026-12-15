@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import psycopg
 from airflow.decorators import dag, task
 
-from src.config import DB_PARAMS
+from src.config import get_db_params
 from src.processing.detect_arrivals import (
     RouteStop,
     interpolate_arrivals,
@@ -64,7 +64,7 @@ def transit_processing_dag() -> None:
         since_ts = int(time.time() - since_hours * 3600)
         trips_found = 0
 
-        with psycopg.connect(**DB_PARAMS) as conn:
+        with psycopg.connect(**get_db_params()) as conn:
             with conn.cursor() as cur:
                 cur.execute("SELECT COUNT(*) FROM fct_trips")
                 before_cnt = int(cur.fetchone()[0])
@@ -92,7 +92,7 @@ def transit_processing_dag() -> None:
         stops_cache: dict[tuple[str, str], dict[int, list[RouteStop]]] = {}
         routes_seen: set[tuple[str, str]] = set()
 
-        with psycopg.connect(**DB_PARAMS) as conn:
+        with psycopg.connect(**get_db_params()) as conn:
             with conn.cursor() as cur:
                 cur.execute("SELECT COUNT(*) FROM fct_stop_arrivals")
                 before_cnt = int(cur.fetchone()[0])

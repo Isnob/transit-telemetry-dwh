@@ -9,11 +9,9 @@ from confluent_kafka import KafkaException, Producer
 from google.transit import gtfs_realtime_pb2
 
 from src.config import (
-    KAFKA_BOOTSTRAP_SERVERS,
-    KAFKA_TOPIC_DLQ,
-    KAFKA_TOPIC_POSITIONS,
     BoundingBox,
     CityConfig,
+    get_kafka_config,
     load_cities,
 )
 
@@ -56,6 +54,8 @@ def poll_city(
     client: httpx.Client,
     city: CityConfig,
     producer: Producer,
+    topic_positions: str,
+    topic_dlq: str,
 ) -> tuple[int, int, Counter[str]]:
     """Выполняет один опрос GTFS-RT для города, валидирует пинги и отправляет в Kafka/DLQ."""
     response = client.get(city.gtfs_rt_url, params=city.gtfs_rt_params or None)
@@ -89,11 +89,11 @@ def poll_city(
 
         error = validate_ping(payload, now_ts, city.bbox)
         if error is None:
-            producer.produce(KAFKA_TOPIC_POSITIONS, key=key, value=json.dumps(payload))
+            producer.produce(topic_positions, key=key, value=json.dumps(payload))
             valid_cnt += 1
         else:
             dlq_event = {"error_reason": error, "payload": payload}
-            producer.produce(KAFKA_TOPIC_DLQ, key=key, value=json.dumps(dlq_event))
+            producer.produce(topic_dlq, key=key, value=json.dumps(dlq_event))
             dlq_cnt += 1
             dlq_reasons[error] += 1
 
@@ -104,9 +104,14 @@ def poll_city(
 def main() -> None:
     """Опрашивает GTFS-RT всех городов из конфига каждые 20 сек и пишет в Kafka/DLQ."""
     cities = list(load_cities().values())
-    producer = Producer({"bootstrap.servers": KAFKA_BOOTSTRAP_SERVERS})
+    kafka_cfg = get_kafka_config(require_dlq=True)
+    if kafka_cfg.topic_dlq is None:
+        raise RuntimeError("Required environment variable KAFKA_TOPIC_DLQ is not set")
+    topic_dlq = kafka_cfg.topic_dlq
+
+    producer = Producer({"bootstrap.servers": kafka_cfg.bootstrap_servers})
     city_names = ", ".join(c.city_id for c in cities)
-    print(f"[{city_names}] Publishing -> {KAFKA_TOPIC_POSITIONS} (DLQ: {KAFKA_TOPIC_DLQ})")
+    print(f"[{city_names}] Publishing -> {kafka_cfg.topic_positions} (DLQ: {topic_dlq})")
 
     try:
         with ExitStack() as stack:
@@ -118,7 +123,13 @@ def main() -> None:
             while True:
                 for city in cities:
                     try:
-                        valid_cnt, dlq_cnt, dlq_reasons = poll_city(clients[city.city_id], city, producer)
+                        valid_cnt, dlq_cnt, dlq_reasons = poll_city(
+                            clients[city.city_id],
+                            city,
+                            producer,
+                            kafka_cfg.topic_positions,
+                            topic_dlq,
+                        )
                         summary = f"[{city.city_id}] Published {valid_cnt} valid, {dlq_cnt} dlq"
                         if dlq_cnt > 0:
                             summary += f" (reasons: {dict(dlq_reasons)})"

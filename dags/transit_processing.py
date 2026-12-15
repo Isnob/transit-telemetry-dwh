@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import time
 from datetime import datetime, timedelta
 
@@ -22,11 +23,30 @@ from src.processing.detect_trips import (
 )
 
 DEFAULT_LOOKBACK_HOURS = 3.0
+DBT_PROJECT_DIR = "/opt/airflow/app/dbt"
+DBT_BIN = "/opt/airflow/dbt_venv/bin/dbt"
+
+
+def _run_dbt(*args: str) -> None:
+    cmd = [
+        DBT_BIN,
+        *args,
+        "--project-dir",
+        DBT_PROJECT_DIR,
+        "--profiles-dir",
+        DBT_PROJECT_DIR,
+    ]
+    result = subprocess.run(cmd, check=False, text=True, capture_output=True)
+    if result.stdout:
+        print(result.stdout)
+    if result.stderr:
+        print(result.stderr)
+    result.check_returncode()
 
 
 @dag(
     dag_id="transit_processing",
-    description="Почасовая нарезка рейсов (fct_trips) и интерполяция прибытий (fct_stop_arrivals)",
+    description="Почасовая нарезка рейсов (fct_trips), интерполяция прибытий (fct_stop_arrivals) и тесты dbt",
     schedule="0 * * * *",
     start_date=datetime(2026, 1, 1),
     catchup=False,
@@ -36,7 +56,7 @@ DEFAULT_LOOKBACK_HOURS = 3.0
         "retries": 1,
         "retry_delay": timedelta(minutes=5),
     },
-    tags=["transit", "processing"],
+    tags=["transit", "processing", "dbt"],
 )
 def transit_processing_dag() -> None:
     @task
@@ -101,7 +121,11 @@ def transit_processing_dag() -> None:
         )
         return {"trips_processed": len(trips), "routes": len(routes_seen), "saved": saved}
 
-    detect_arrivals(detect_trips())
+    @task
+    def run_dbt_tests(_arrivals_stats: dict[str, int]) -> None:
+        _run_dbt("test", "--select", "marts", "assert_feed_freshness")
+
+    run_dbt_tests(detect_arrivals(detect_trips()))
 
 
 transit_processing_dag()

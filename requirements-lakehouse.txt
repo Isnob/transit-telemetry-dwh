@@ -1,6 +1,8 @@
 httpx
 pyyaml
 pyspark==3.5.3
+pandas
+pyarrow
 shapely
 trino
 confluent-kafka

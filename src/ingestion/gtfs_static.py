@@ -172,9 +172,11 @@ def download_gtfs(city: CityConfig) -> Path:
     verify: ssl.SSLContext | bool = (
         ssl.create_default_context(cafile=str(city.ca_file)) if city.ca_file is not None else True
     )
-    response = httpx.get(city.gtfs_static_url, timeout=120, follow_redirects=True, verify=verify)
-    response.raise_for_status()
-    zip_path.write_bytes(response.content)
+    with httpx.stream("GET", city.gtfs_static_url, timeout=120, follow_redirects=True, verify=verify) as response:
+        response.raise_for_status()
+        with zip_path.open("wb") as f:
+            for chunk in response.iter_bytes():
+                f.write(chunk)
 
     with zipfile.ZipFile(zip_path) as zf:
         zf.extractall(gtfs_dir)
@@ -276,12 +278,17 @@ def load_gtfs(city: CityConfig, gtfs_dir: Path, spark: SparkSession | None = Non
 
 def main() -> None:
     """Скачивает и загружает GTFS Static всех настроенных городов в Iceberg."""
+    city_dirs = [
+        (city, download_gtfs(city))
+        for city in load_cities().values()
+        if city.gtfs_static_url
+    ]
+    if not city_dirs:
+        return
+
     spark = create_spark_session("TransitPulseGTFSStatic")
     try:
-        for city in load_cities().values():
-            if not city.gtfs_static_url:
-                continue
-            gtfs_dir = download_gtfs(city)
+        for city, gtfs_dir in city_dirs:
             load_gtfs(city, gtfs_dir, spark=spark)
     finally:
         spark.stop()

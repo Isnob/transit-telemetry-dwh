@@ -18,7 +18,7 @@
 
 ## 2. Что есть сейчас
 
-Проект находится в поэтапном переезде с PostgreSQL/PostGIS на стек **MinIO + Apache Iceberg + PySpark + Trino** (слои Bronze, Silver, `gtfs_static`, `facts` и Trino уже переведены; переключение `dbt` на `dbt-trino` и обновление DAG-ов Airflow — следующий этап).
+Проект полностью переведён с PostgreSQL/PostGIS на Lakehouse-стек **MinIO + Apache Iceberg + PySpark + Trino + dbt-trino + Airflow**.
 
 ### Текущая схема пайплайна
 
@@ -35,7 +35,9 @@ flowchart TD
     TRIPS["PySpark + Arrow: detect_trips (facts.fct_trips)"]
     ARR["PySpark + Arrow: detect_arrivals (facts.fct_stop_arrivals)"]
     TRINO["Trino 468 (SQL поверх Iceberg в MinIO)"]
-    PG["PostgreSQL + PostGIS (каталог Iceberg REST + legacy dbt/Airflow)"]
+    DBT["dbt-trino (snapshots SCD2 + Gold dwh.*)"]
+    AF["Apache Airflow 2.10.5 (тонкий оркестратор)"]
+    PG["PostgreSQL (JdbcCatalog метаданных Iceberg)"]
 
     CFG --> PROD
     CFG --> ST
@@ -45,10 +47,11 @@ flowchart TD
     ST -->|"Iceberg gtfs_static"| RG
     SL --> TRIPS
     RG --> TRIPS --> ARR
-    BR -.-> TRINO
-    SL -.-> TRINO
-    ARR -.-> TRINO
+    ARR --> TRINO --> DBT
     PG -.->|"JdbcCatalog (метаданные Iceberg)"| BR
+    AF -.->|"docker exec в transit_spark"| BR
+    AF -.->|"docker exec в transit_spark"| TRIPS
+    AF -.->|"dbt build"| DBT
 ```
 
 ### Реализованные компоненты
@@ -56,15 +59,15 @@ flowchart TD
 - **Инфраструктура и конфигурация (`docker-compose.yml`, `.env.example`, `src/config.py`, `config/`):**
   - Единый строгий подход к конфигурации:
     - в `docker-compose.yml` логины, пароли и порты БД/MinIO защищены через `:?set ... in .env`, а несекретные имена (`KAFKA_TOPIC_*`, `MINIO_BUCKET`) имеют дефолты `:-`;
-    - в `src/config.py` нет захардкоженных дефолтов — настройки читаются лениво функциями `get_db_params()`, `get_kafka_config()`, `get_lakehouse_config()`, `get_trino_config()`, чтобы unit-тесты и сервисы без `.env` не падали при импорте.
-  - Базовые сервисы: `PostgreSQL 16 + PostGIS 3.4` (`transit_postgres`, том `pg_data`), `Apache Kafka 3.9.0` в режиме **KRaft** без Zookeeper (`transit_kafka`, том `kafka_data`, `-Xmx512m`).
-  - Профиль `lakehouse`:
+    - в `src/config.py` нет захардкоженных дефолтов — настройки читаются лениво функциями `get_kafka_config()`, `get_lakehouse_config()`, `get_trino_config()`, чтобы unit-тесты и сервисы без `.env` не падали при импорте.
+  - Сервисы Lakehouse и оркестрации (`docker-compose.yml`, без профилей — весь стек поднимается одной командой):
+    - `PostgreSQL 16` (`transit_postgres`, том `pg_data` — метаданные Iceberg REST) и `Apache Kafka 3.9.0` в режиме **KRaft** без Zookeeper (`transit_kafka`, том `kafka_data`, `-Xmx512m`);
     - **MinIO** (`pgsty/minio:RELEASE.2026-08-04T00-00-00Z`) + `minio-init` (`pgsty/mc:RELEASE.2026-12-07T07-00-00Z`) — S3-совместимое хранилище (порты `9000` API / `9001` Web UI, бакет `warehouse`);
     - **Iceberg REST Catalog** (`tabulario/iceberg-rest:1.6.0`, порт `8181`) с хранением метаданных каталога в Postgres (`JdbcCatalog`) и файлов в MinIO (`S3FileIO`);
     - **Trino 468** (`trinodb/trino:468`, порт `8081:8080`, каталог [config/trino/catalog/iceberg.properties](config/trino/catalog/iceberg.properties) с `${ENV:...}`);
-    - **PySpark 3.5.3** ([Dockerfile.spark](Dockerfile.spark), [requirements-lakehouse.txt](requirements-lakehouse.txt)) — предзагруженные JAR-ы для Iceberg 1.6.1, Kafka, S3A, плюс `pandas`, `pyarrow`, `shapely`.
-  - Профиль `ingest`: `collector` (`produce_vehicles`) и legacy-`consumer` (`consume_vehicles`).
-  - Профиль `airflow`: `Apache Airflow 2.10.5` (`Dockerfile.airflow`, пока на legacy `dbt-postgres`).
+    - **PySpark 3.5.3** ([Dockerfile.spark](Dockerfile.spark), [requirements-lakehouse.txt](requirements-lakehouse.txt)) — предзагруженные JAR-ы для Iceberg 1.6.1, Kafka, S3A, плюс `pandas`, `pyarrow`, `shapely`;
+    - **`collector`** (`produce_vehicles`, `mem_limit: 256m`) — сборщик GTFS-RT в Kafka;
+    - **Тонкий `Apache Airflow 2.10.5`** ([Dockerfile.airflow](Dockerfile.airflow)) — только `docker` SDK и `dbt-trino`, без Java/Spark внутри; запускает задачи в `transit_spark` через `/var/run/docker.sock`.
   - Декларативный мультигород в [config/cities.yaml](config/cities.yaml): подключены **Санкт-Петербург (`spb`)** и **Тампере (`tampere`)**.
 - **Ingestion и Lakehouse Bronze/Silver (`src/ingestion/`, `src/lakehouse/`):**
   - `produce_vehicles.py` — опрос `GTFS-RT` каждые 20 сек, валидация (`missing_ids`, `out_of_bbox`, `invalid_speed`, `invalid_timestamp`), маршрутизация валидных пингов в `transit.gtfs_rt.vehicle_positions`, битых — в `transit.gtfs_rt.dlq`.
@@ -76,31 +79,21 @@ flowchart TD
 - **Обработка фактов (`src/processing/`):**
   - `detect_trips.py` — распределённая нарезка пингов на рейсы (`groupBy(city_id, route_id, vehicle_id).applyInPandas`), запись в `facts.fct_trips` (`PARTITIONED BY (city_id, dt)`), детерминированный `make_trip_id`, `MERGE INTO` с `dt` pruning.
   - `detect_arrivals.py` — инкрементальный отбор необработанных рейсов (`left_anti`), *partition pruning* по `(min_dt..max_end_dt)` при чтении пингов, распределённая интерполяция через `applyInPandas` и `MERGE INTO` в `facts.fct_stop_arrivals` (`PARTITIONED BY (city_id, dt)`).
+- **Gold DWH и оркестрация (`dbt/`, `dags/`, `src/lakehouse/airflow_runner.py`):**
+  - `dbt/` (`dbt-trino` поверх `iceberg.dwh`): `staging` (`view` над Silver + `table` `route_headways_plan`), SCD2-снимки (`snap_routes`, `snap_stops`, `snap_route_headways_plan`), Gold-витрины (`mart_headways`, `mart_bottleneck_segments`) и автотесты качества.
+  - DAG-и Airflow: `lakehouse_bronze_silver` (каждые 5 мин), `transit_processing` (каждый час), `gtfs_static_refresh` (еженедельно).
 - **Тесты и CI (`tests/`, `.github/workflows/ci.yml`):**
   - Unit-тесты на `pytest`: `test_config.py`, `test_ingestion.py`, `test_processing.py`, `test_lakehouse.py`.
-  - В CI запускаются `ruff check`, `pytest` и `dbt parse`.
+  - В CI запускаются `ruff check`, `pytest` и `dbt parse` (`dbt-trino`).
 
-### Быстрый запуск Lakehouse-стека
+### Быстрый запуск
 
 ```bash
-# 1. Настроить .env (см. .env.example) и поднять базовые + Lakehouse сервисы
+# 1. Настроить .env (см. .env.example) и поднять весь стек (сборка образов + запуск)
 cp .env.example .env
-docker compose --profile lakehouse up -d --build
+docker compose up -d --build
 
-# 2. Загрузить справочники GTFS Static и геометрию маршрутов в Iceberg
-docker compose --profile lakehouse exec spark python -m src.ingestion.gtfs_static
-
-# 3. Запустить сбор GPS-пингов в Kafka и прогнать Bronze -> Silver
-docker compose --profile ingest up -d collector
-docker compose --profile lakehouse exec spark python -m src.lakehouse.bronze_silver --step bronze
-docker compose --profile lakehouse exec spark python -m src.lakehouse.bronze_silver --step silver
-
-# 4. Восстановить рейсы и прибытия на остановки (facts)
-docker compose --profile lakehouse exec spark python -m src.processing.detect_trips --since-hours 3
-docker compose --profile lakehouse exec spark python -m src.processing.detect_arrivals
-
-# 5. Проверить данные SQL-запросом через Trino (UI на http://localhost:8081)
-docker compose --profile lakehouse exec trino trino --catalog iceberg --schema facts --execute "SELECT city_id, count(*) FROM fct_trips GROUP BY 1"
+# 2. Открыть Airflow UI (http://localhost:8080) и войти с логином/паролем из .env (AIRFLOW_WWW_USER_*)
 ```
 
 *(Веб-консоль MinIO доступна на `http://localhost:9001`, Trino UI — на `http://localhost:8081`.)*
@@ -108,11 +101,6 @@ docker compose --profile lakehouse exec trino trino --catalog iceberg --schema f
 ---
 
 ## 3. Что осталось
-
-### Завершение переезда на Lakehouse (Шаг 5)
-- **Gold-слой (`dbt-trino`):** перевести модели, снимки SCD2 (`snapshots`) и тесты из `dbt/` на адаптер `dbt-trino` поверх Iceberg (`dwh.*`).
-- **Оркестрация Airflow:** переключить DAG-и (`lakehouse_bronze_silver`, `gtfs_static_refresh`, `transit_processing`) так, чтобы лёгкий контейнер Airflow запускал задачи в выделенном Spark-контейнере и `dbt-trino` без установки Java/Spark внутрь Airflow.
-- Удаление или архивация legacy Postgres-кода (`sql/`, `consumer` в `legacy-pg`).
 
 ### Обработка и качество данных
 - Обработка неполных рейсов (`partial_start`, `incomplete_gap`), чтобы обрывы на середине маршрута не завышали `actual_headway_sec`.

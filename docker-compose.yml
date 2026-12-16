@@ -20,37 +20,17 @@ services:
   collector:
     build: .
     container_name: transit_collector
-    profiles: ["ingest"]
     restart: unless-stopped
     command: ["python", "-u", "-m", "src.ingestion.produce_vehicles"]
     depends_on:
       kafka:
         condition: service_healthy
     environment:
+      SPARK_MASTER: local[2]
+      SPARK_DRIVER_MEMORY: 1g
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       KAFKA_TOPIC_POSITIONS: ${KAFKA_TOPIC_POSITIONS:-transit.gtfs_rt.vehicle_positions}
       KAFKA_TOPIC_DLQ: ${KAFKA_TOPIC_DLQ:-transit.gtfs_rt.dlq}
-    mem_limit: 256m
-
-  consumer:
-    build: .
-    container_name: transit_consumer
-    profiles: ["ingest"]
-    restart: unless-stopped
-    command: ["python", "-u", "-m", "src.ingestion.consume_vehicles"]
-    depends_on:
-      postgres:
-        condition: service_healthy
-      kafka:
-        condition: service_healthy
-    environment:
-      POSTGRES_HOST: postgres
-      POSTGRES_PORT: 5432
-      POSTGRES_USER: ${POSTGRES_USER:?}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
-      POSTGRES_DB: ${POSTGRES_DB:?}
-      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
-      KAFKA_TOPIC_POSITIONS: ${KAFKA_TOPIC_POSITIONS:-transit.gtfs_rt.vehicle_positions}
     mem_limit: 256m
 
   kafka:
@@ -81,7 +61,6 @@ services:
   minio:
     image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
     container_name: transit_minio
-    profiles: ["lakehouse"]
     restart: unless-stopped
     command: server /data --console-address ":9001"
     ports:
@@ -101,7 +80,6 @@ services:
   minio-init:
     image: pgsty/mc:RELEASE.2026-12-07T07-00-00Z
     container_name: transit_minio_init
-    profiles: ["lakehouse"]
     depends_on:
       minio:
         condition: service_healthy
@@ -118,7 +96,6 @@ services:
   iceberg-rest:
     image: tabulario/iceberg-rest:1.6.0
     container_name: transit_iceberg_rest
-    profiles: ["lakehouse"]
     restart: unless-stopped
     ports:
       - "8181:8181"
@@ -146,7 +123,6 @@ services:
   trino:
     image: trinodb/trino:468
     container_name: transit_trino
-    profiles: ["lakehouse"]
     restart: unless-stopped
     ports:
       - "${TRINO_PORT:-8081}:8080"
@@ -171,7 +147,6 @@ services:
       dockerfile: Dockerfile.spark
     image: transit_spark:latest
     container_name: transit_spark
-    profiles: ["lakehouse"]
     command: ["sleep", "infinity"]
     depends_on:
       kafka:
@@ -181,6 +156,8 @@ services:
       minio-init:
         condition: service_completed_successfully
     environment:
+      SPARK_MASTER: local[2]
+      SPARK_DRIVER_MEMORY: 1g
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       KAFKA_TOPIC_POSITIONS: ${KAFKA_TOPIC_POSITIONS:-transit.gtfs_rt.vehicle_positions}
       MINIO_ENDPOINT: http://minio:9000
@@ -194,37 +171,43 @@ services:
       - ./config:/app/config
       - ./certs:/app/certs
       - ./data:/app/data
-    mem_limit: 2g
+    mem_limit: 3g
 
   airflow:
     build:
       context: .
       dockerfile: Dockerfile.airflow
     container_name: transit_airflow
-    profiles: ["airflow"]
     restart: unless-stopped
     command: standalone
     depends_on:
-      postgres:
-        condition: service_healthy
+      trino:
+        condition: service_started
+      spark:
+        condition: service_started
     ports:
-      - "8080:8080"
+      - "${AIRFLOW_PORT:-8080}:8080"
+    group_add:
+      - "${DOCKER_GID:-991}"
     environment:
       PYTHONPATH: /opt/airflow/app
       AIRFLOW__CORE__LOAD_EXAMPLES: "False"
       AIRFLOW__WEBSERVER__WORKERS: "2"
-      POSTGRES_HOST: postgres
-      POSTGRES_PORT: 5432
-      POSTGRES_USER: ${POSTGRES_USER:?}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
-      POSTGRES_DB: ${POSTGRES_DB:?}
+      _AIRFLOW_DB_MIGRATE: "true"
+      _AIRFLOW_WWW_USER_CREATE: "true"
+      _AIRFLOW_WWW_USER_USERNAME: ${AIRFLOW_WWW_USER_USERNAME:?set AIRFLOW_WWW_USER_USERNAME in .env}
+      _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_WWW_USER_PASSWORD:?set AIRFLOW_WWW_USER_PASSWORD in .env}
+      SPARK_CONTAINER_NAME: transit_spark
+      TRINO_HOST: trino
+      TRINO_PORT: 8080
+      TRINO_USER: ${TRINO_USER:-transit}
+      TRINO_CATALOG: ${TRINO_CATALOG:-iceberg}
+      TRINO_SCHEMA: ${TRINO_SCHEMA:-dwh}
     volumes:
       - ./dags:/opt/airflow/dags
-      - ./src:/opt/airflow/app/src
-      - ./certs:/opt/airflow/app/certs
-      - ./config:/opt/airflow/app/config
-      - ./data:/opt/airflow/app/data
+      - ./src:/opt/airflow/app/src:ro
       - ./dbt:/opt/airflow/app/dbt
+      - /var/run/docker.sock:/var/run/docker.sock
       - airflow_logs:/opt/airflow/logs
     mem_limit: 2g
 

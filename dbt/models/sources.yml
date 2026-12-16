@@ -2,8 +2,8 @@ version: 2
 
 sources:
   - name: gtfs_static
-    description: "Справочники GTFS Static (загружаются через src/ingestion/gtfs_static.py)"
-    schema: public
+    description: "Справочники GTFS Static в Iceberg (загружаются через src/ingestion/gtfs_static.py)"
+    schema: gtfs_static
     tables:
       - name: cities
         description: "Справочник подключённых городов и их часовых поясов"
@@ -12,7 +12,7 @@ sources:
       - name: routes
         description: "Маршруты общественного транспорта"
       - name: stops
-        description: "Остановки с PostGIS-геометрией"
+        description: "Остановки общественного транспорта"
       - name: trips
         description: "Плановые рейсы / шаблоны рейсов"
       - name: stop_times
@@ -47,12 +47,21 @@ sources:
       - name: calendar_dates
         description: "Исключения из расписания (праздники и переносы)"
 
-  - name: transit_facts
-    description: "Фактические таблицы рейсов и прибытий (заполняются src/processing/)"
-    schema: public
+  - name: silver_data
+    description: "Очищенные слои Lakehouse Silver в Iceberg (PySpark + Shapely)"
+    schema: silver
     tables:
       - name: vehicle_positions
-        description: "Сырые GPS-пинги из Kafka (GTFS-RT)"
+        description: "Дедуплицированные GPS-пинги из Kafka (GTFS-RT)"
+      - name: route_tracks
+        description: "Линии маршрутов (WKT) и длина в метрах"
+      - name: route_stops
+        description: "Проекции остановок на 1D-линейку маршрута (0.0..1.0)"
+
+  - name: transit_facts
+    description: "Фактические таблицы рейсов и прибытий в Iceberg (заполняются src/processing/)"
+    schema: facts
+    tables:
       - name: fct_trips
         description: "Фактические завершённые рейсы (detect_trips.py)"
       - name: fct_stop_arrivals

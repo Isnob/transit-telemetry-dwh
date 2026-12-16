@@ -34,7 +34,7 @@ def create_spark_session(app_name: str = "TransitPulseLakehouse") -> SparkSessio
         .config(f"spark.sql.catalog.{catalog}.type", "rest")
         .config(f"spark.sql.catalog.{catalog}.uri", cfg.iceberg_rest_uri)
         .config(f"spark.sql.catalog.{catalog}.warehouse", cfg.iceberg_warehouse)
-        .config(f"spark.sql.catalog.{catalog}.io-impl", "org.apache.iceberg.aws.s3.S3FileIO")
+        .config(f"spark.sql.catalog.{catalog}.io-impl", "org.apache.iceberg.io.ResolvingFileIO")
         .config(f"spark.sql.catalog.{catalog}.s3.endpoint", cfg.minio_endpoint)
         .config(f"spark.sql.catalog.{catalog}.s3.path-style-access", "true")
         .config(f"spark.sql.catalog.{catalog}.s3.access-key-id", cfg.minio_root_user)

@@ -13,7 +13,7 @@
 }}
 
 SELECT
-    city_id || ':' || route_id || ':' || direction_id || ':' || service_id || ':' || start_time || ':' || end_time AS headway_plan_key,
+    city_id || ':' || route_id || ':' || CAST(direction_id AS VARCHAR) || ':' || service_id || ':' || start_time || ':' || end_time AS headway_plan_key,
     city_id,
     route_id,
     direction_id,

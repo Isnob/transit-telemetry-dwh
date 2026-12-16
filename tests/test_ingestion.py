@@ -1,8 +1,6 @@
-import json
 import ssl
 
 from src.config import load_cities
-from src.ingestion.consume_vehicles import parse_message
 from src.ingestion.produce_vehicles import build_ssl_verify, validate_ping
 
 NOW_TS = 1_700_000_000
@@ -69,73 +67,3 @@ class TestBuildSslVerify:
 
     def test_tampere_uses_default_verify(self):
         assert build_ssl_verify(TAMPERE_CITY) is True
-
-
-class TestParseMessage:
-    def test_valid_message(self):
-        raw = json.dumps(
-            {
-                "city_id": "tampere",
-                "vehicle_id": "v1",
-                "route_id": "1699",
-                "trip_id": "t42",
-                "lat": 59.9343,
-                "lon": 30.3351,
-                "speed": 8.2,
-                "event_ts": NOW_TS,
-            }
-        ).encode("utf-8")
-
-        assert parse_message(raw) == (
-            "tampere",
-            "v1",
-            "1699",
-            "t42",
-            59.9343,
-            30.3351,
-            8.2,
-            NOW_TS,
-            30.3351,
-            59.9343,
-        )
-
-    def test_optional_fields_default_to_none(self):
-        raw = json.dumps(
-            {
-                "city_id": "spb",
-                "vehicle_id": "v2",
-                "route_id": "100",
-                "lat": 59.95,
-                "lon": 30.30,
-                "event_ts": NOW_TS,
-            }
-        ).encode("utf-8")
-
-        result = parse_message(raw)
-        assert result is not None
-        assert result[0] == "spb"
-        assert result[3] is None
-        assert result[6] is None
-
-    def test_missing_or_empty_city_id_returns_none(self):
-        missing = json.dumps(
-            {"vehicle_id": "v1", "route_id": "1699", "lat": 59.95, "lon": 30.30, "event_ts": NOW_TS}
-        ).encode("utf-8")
-        empty = json.dumps(
-            {"city_id": "", "vehicle_id": "v1", "route_id": "1699", "lat": 59.95, "lon": 30.30, "event_ts": NOW_TS}
-        ).encode("utf-8")
-        assert parse_message(missing) is None
-        assert parse_message(empty) is None
-
-    def test_invalid_json_returns_none(self):
-        assert parse_message(b"{not-json") is None
-
-    def test_missing_required_key_returns_none(self):
-        raw = json.dumps({"vehicle_id": "v1", "lat": 59.95, "lon": 30.30, "event_ts": NOW_TS}).encode("utf-8")
-        assert parse_message(raw) is None
-
-    def test_non_numeric_lat_returns_none(self):
-        raw = json.dumps(
-            {"vehicle_id": "v1", "route_id": "1699", "lat": "bad", "lon": 30.30, "event_ts": NOW_TS}
-        ).encode("utf-8")
-        assert parse_message(raw) is None

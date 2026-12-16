@@ -2,7 +2,6 @@ import pytest
 
 from src.config import (
     BASE_DIR,
-    get_db_params,
     get_kafka_config,
     get_lakehouse_config,
     get_trino_config,
@@ -34,25 +33,6 @@ class TestLoadCities:
 
 
 class TestEnvConfigLoaders:
-    def test_get_db_params_reads_env_and_fails_when_missing(self, monkeypatch):
-        monkeypatch.setenv("POSTGRES_HOST", "db-host")
-        monkeypatch.setenv("POSTGRES_PORT", "5433")
-        monkeypatch.setenv("POSTGRES_USER", "u1")
-        monkeypatch.setenv("POSTGRES_PASSWORD", "p1")
-        monkeypatch.setenv("POSTGRES_DB", "d1")
-
-        assert get_db_params() == {
-            "host": "db-host",
-            "port": 5433,
-            "user": "u1",
-            "password": "p1",
-            "dbname": "d1",
-        }
-
-        monkeypatch.delenv("POSTGRES_PASSWORD", raising=False)
-        with pytest.raises(RuntimeError, match="POSTGRES_PASSWORD"):
-            get_db_params()
-
     def test_get_kafka_config_optional_vs_required_dlq(self, monkeypatch):
         monkeypatch.setenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:29092")
         monkeypatch.setenv("KAFKA_TOPIC_POSITIONS", "pos")

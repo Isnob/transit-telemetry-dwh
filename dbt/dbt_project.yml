@@ -16,6 +16,6 @@ clean-targets:
 models:
   transit_pulse:
     staging:
-      +materialized: table
-    marts:
       +materialized: view
+    marts:
+      +materialized: table

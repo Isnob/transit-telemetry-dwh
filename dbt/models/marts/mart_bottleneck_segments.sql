@@ -1,13 +1,26 @@
--- Узкие перегоны: медианное время и скорость между соседними остановками
-WITH main_tracks AS (
-    SELECT DISTINCT ON (city_id, route_id, direction_id)
+-- Узкие перегоны: медианное время и скорость между соседними остановками (Trino SQL)
+WITH ranked_tracks AS (
+    SELECT
+        city_id,
+        route_id,
+        direction_id,
+        shape_id,
+        length_m,
+        ROW_NUMBER() OVER (
+            PARTITION BY city_id, route_id, direction_id
+            ORDER BY length_m DESC
+        ) AS rn
+    FROM {{ ref('route_tracks') }}
+),
+main_tracks AS (
+    SELECT
         city_id,
         route_id,
         direction_id,
         shape_id,
         length_m
-    FROM {{ ref('route_tracks') }}
-    ORDER BY city_id, route_id, direction_id, length_m DESC
+    FROM ranked_tracks
+    WHERE rn = 1
 ),
 trip_stops AS (
     SELECT
@@ -36,10 +49,10 @@ segments AS (
         city_id,
         route_id,
         direction_id,
-        LAG(stop_id) OVER (PARTITION BY trip_id ORDER BY stop_pos) AS from_stop_id,
+        LAG(stop_id) OVER (PARTITION BY city_id, trip_id ORDER BY stop_pos) AS from_stop_id,
         stop_id AS to_stop_id,
-        (stop_pos - LAG(stop_pos) OVER (PARTITION BY trip_id ORDER BY stop_pos)) * length_m AS dist_m,
-        arrival_ts - LAG(arrival_ts) OVER (PARTITION BY trip_id ORDER BY stop_pos) AS travel_sec
+        (stop_pos - LAG(stop_pos) OVER (PARTITION BY city_id, trip_id ORDER BY stop_pos)) * length_m AS dist_m,
+        arrival_ts - LAG(arrival_ts) OVER (PARTITION BY city_id, trip_id ORDER BY stop_pos) AS travel_sec
     FROM trip_stops
 )
 SELECT
@@ -52,9 +65,9 @@ SELECT
     seg.to_stop_id,
     s_to.stop_name AS to_stop_name,
     COUNT(*) AS trips_cnt,
-    ROUND(AVG(seg.dist_m)::numeric, 0) AS dist_m,
-    ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY seg.travel_sec)::numeric, 0) AS median_travel_sec,
-    ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY (seg.dist_m / seg.travel_sec) * 3.6)::numeric, 1) AS median_speed_kmh
+    ROUND(AVG(CAST(seg.dist_m AS DOUBLE))) AS dist_m,
+    ROUND(approx_percentile(CAST(seg.travel_sec AS DOUBLE), 0.5)) AS median_travel_sec,
+    ROUND(approx_percentile((CAST(seg.dist_m AS DOUBLE) / seg.travel_sec) * 3.6, 0.5), 1) AS median_speed_kmh
 FROM segments seg
 JOIN {{ source('gtfs_static', 'stops') }} s_from
     ON s_from.city_id = seg.city_id

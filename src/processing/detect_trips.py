@@ -101,18 +101,15 @@ class DirectionTracker:
         if pos <= START_ZONE_MAX:
             self.start_ts = ts
             self.points_in_trip = 1
-
-        # 4. Финиш: автобус доехал до финишной зоны, имея старт и положительный пробег вперёд
-        elif pos >= FINISH_ZONE_MIN and self.start_ts is not None:
-            duration = ts - self.start_ts
-            if duration >= self.min_trip_sec and self.points_in_trip >= MIN_TRIP_POINTS:
-                finished_trip = (self.start_ts, ts)
-            self.start_ts = None
-            self.points_in_trip = 0
-
-        # 5. Обычная точка в пути
         elif self.start_ts is not None:
             self.points_in_trip += 1
+            # 4. Финиш: автобус доехал до финишной зоны, имея старт и минимум точек
+            if pos >= FINISH_ZONE_MIN:
+                duration = ts - self.start_ts
+                if duration >= self.min_trip_sec and self.points_in_trip >= MIN_TRIP_POINTS:
+                    finished_trip = (self.start_ts, ts)
+                self.start_ts = None
+                self.points_in_trip = 0
 
         self.prev_ts = ts
         self.prev_pos = pos

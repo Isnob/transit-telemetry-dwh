@@ -68,17 +68,6 @@ class TrinoConfig:
     schema: str
 
 
-def get_db_params() -> dict[str, str | int]:
-    """Читает параметры подключения к PostgreSQL из переменных окружения."""
-    return {
-        "host": _require_env("POSTGRES_HOST"),
-        "port": int(_require_env("POSTGRES_PORT")),
-        "user": _require_env("POSTGRES_USER"),
-        "password": _require_env("POSTGRES_PASSWORD"),
-        "dbname": _require_env("POSTGRES_DB"),
-    }
-
-
 def get_kafka_config(*, require_dlq: bool = False) -> KafkaConfig:
     """Читает параметры подключения к Kafka из переменных окружения."""
     return KafkaConfig(

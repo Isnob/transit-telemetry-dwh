@@ -37,15 +37,15 @@ jobs:
     name: dbt parse
     runs-on: ubuntu-latest
     env:
-      POSTGRES_HOST: localhost
-      POSTGRES_PORT: "5432"
-      POSTGRES_USER: transit
-      POSTGRES_PASSWORD: ci_dummy_password
-      POSTGRES_DB: transit_dwh
+      TRINO_HOST: localhost
+      TRINO_PORT: "8081"
+      TRINO_USER: transit
+      TRINO_CATALOG: iceberg
+      TRINO_SCHEMA: dwh
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install dbt-postgres
+      - run: pip install dbt-trino
       - run: dbt parse --project-dir dbt --profiles-dir dbt

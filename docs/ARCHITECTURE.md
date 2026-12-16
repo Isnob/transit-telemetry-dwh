@@ -107,9 +107,9 @@ flowchart TD
   - `detect_trips.py` выделяет завершённые рейсы параллельно по `(city_id, route_id, vehicle_id)` через `applyInPandas` и сливает через `MERGE INTO` с `dt` pruning.
   - `detect_arrivals.py` отбирает необработанные рейсы (`left_anti`), ограничивает окно чтения пингов по `(min_dt..max_end_dt)` и интерполирует прибытия параллельно по `(city_id, route_id, direction_id, trip_dt)`.
 
-### 4.3. Gold DWH и Serving: `Trino + dbt-trino` *(в процессе переноса, Шаг 5)*
+### 4.3. Gold DWH и Serving: `Trino + dbt-trino`
 
-- **Trino 468** (`config/trino/catalog/iceberg.properties`) выступает единым SQL-движком для аналитики и `dbt-trino`:
+- **Trino 468** ([config/trino/catalog/iceberg.properties](../config/trino/catalog/iceberg.properties)) выступает единым SQL-движком для аналитики и `dbt-trino`:
   - `snapshots/` — SCD Type 2 по меняющимся маршрутам, остановкам и плановым интервалам;
   - `dwh.mart_headways` — фактические интервалы, сравнение с планом, *bunching* и срывы интервалов;
   - `dwh.mart_bottleneck_segments` — узкие перегоны между остановками по медианной скорости.
@@ -118,23 +118,25 @@ flowchart TD
 
 ## 5. Оркестрация и качество данных
 
-- **Текущее состояние (`dags/`):** DAG-и `transit_processing` и `gtfs_static_refresh` ещё привязаны к legacy PostgreSQL + `dbt-postgres`.
-- **Целевой дизайн (Шаг 5):**
-  - Airflow остаётся **тонким оркестратором** без установки Java и PySpark внутрь контейнера Airflow;
-  - Spark-задачи (`bronze_silver`, `gtfs_static`, `detect_trips`, `detect_arrivals`) запускаются в выделенном контейнере `spark`, а витрины и тесты качества (`dbt build`) выполняются через `dbt-trino`.
+- **Тонкий Airflow без Spark внутри ([Dockerfile.airflow](../Dockerfile.airflow), [src/lakehouse/airflow_runner.py](../src/lakehouse/airflow_runner.py)):**
+  - В образе Airflow установлены только `docker` SDK и `dbt-trino` (без Java и PySpark);
+  - Spark-задачи запускаются в выделенном контейнере `transit_spark` с трансляцией логов в UI Airflow, а витрины и тесты качества (`dbt build`) выполняются через `dbt-trino`.
+- **Реализованные DAG-и (`dags/`):**
+  1. `lakehouse_bronze_silver` (`*/5 * * * *`) — `kafka_to_bronze >> bronze_to_silver`;
+  2. `transit_processing` (`0 * * * *`) — `detect_trips >> detect_arrivals >> build_dbt_marts`;
+  3. `gtfs_static_refresh` (`0 4 * * 1`) — `sync_gtfs_static >> run_dbt_build`.
 
 ---
 
 ## 6. Бюджет ресурсов под Mac 16 GB RAM
 
-Локальный [docker-compose.yml](../docker-compose.yml) разделён на **профили** (`profiles`), чтобы не поднимать всё одновременно:
+В [docker-compose.yml](../docker-compose.yml) основной стек запускается одной командой (`docker compose up -d`), а будущие необязательные слои (`serving`, `monitoring`) будут подключаться отдельно:
 
-| Профиль | Сервисы | Лимит RAM (ориентир) | Назначение | Статус |
+| Слой / профиль | Сервисы | Лимит RAM (ориентир) | Назначение | Статус |
 |---|---|---|---|---|
-| *(базовый)* | `postgres` (PostGIS 3.4), `kafka` (KRaft, `-Xmx512m`) | ~1.0 GB | Метаданные каталога Iceberg / Airflow и брокер Kafka | Реализовано |
-| `ingest` | `collector` (256 MB), `consumer` (256 MB, legacy PG) | ~0.5 GB | Непрерывный сбор `GTFS-RT` и DLQ | Реализовано |
-| `lakehouse` | `minio`, `minio-init`, `iceberg-rest` (512 MB), `trino` (2 GB), `spark` (2 GB) | ~2.5–4.5 GB | S3-хранилище, Iceberg REST, SQL-движок и Spark-обработка | Реализовано |
-| `airflow` | `airflow` (`standalone`, `mem_limit: 2g`) | ~2.0 GB | Оркестрация DAG-ов (пока legacy PG, перевод на Шаге 5) | В миграции |
+| *(основной стек)* | `postgres`, `kafka`, `collector` (256 MB) | ~1.2 GB | Метаданные Iceberg, брокер Kafka и сбор `GTFS-RT` | Реализовано |
+| *(основной стек)* | `minio`, `minio-init`, `iceberg-rest` (512 MB), `trino` (2 GB), `spark` (3 GB) | ~3.0–5.0 GB | S3-хранилище, Iceberg REST, SQL-движок и Spark-обработка | Реализовано |
+| *(основной стек)* | `airflow` (`standalone`, `mem_limit: 2g`) | ~2.0 GB | Оркестрация всех DAG-ов и `dbt-trino` | Реализовано |
 | `serving` | `superset`, `fastapi` | ~1.2 GB | Дашборды и API `/location-score` | В планах |
 | `monitoring` | `prometheus`, `grafana` | ~0.5 GB | Метрики Kafka, lag, DLQ rate, свежесть фидов | В планах |
 
@@ -154,7 +156,7 @@ flowchart TD
   - Подключены `spb` и `tampere`, Kafka KRaft + DLQ, базовый пайплайн и тесты.
 - **Phase 2 — Lakehouse Core (`MinIO + Iceberg + PySpark + Trino`) *(выполнено)*:**
   - Разделённые `availableNow=True` стримы `Kafka → Bronze` и `Bronze → Silver` (с `dt` pruning), распределённые `route_geometry`, `detect_trips`, `detect_arrivals` через `applyInPandas` + Apache Arrow, партиционирование `facts` по `(city_id, dt)`, Trino 468.
-- **Phase 3 — Gold DWH & Decoupled Orchestration *(следующий шаг)*:**
-  - Перевод `dbt` на `dbt-trino`, обновление DAG-ов Airflow без Spark внутри Airflow.
+- **Phase 3 — Gold DWH & Decoupled Orchestration *(выполнено)*:**
+  - Перевод `dbt` на `dbt-trino`, обновление DAG-ов Airflow без Spark внутри Airflow и удаление legacy Postgres DWH кода.
 - **Phase 4 — Serving, Product & Observability:**
   - `Superset`, `FastAPI /location-score`, `Telegram`-алерты, `Prometheus + Grafana`, `Terraform`.

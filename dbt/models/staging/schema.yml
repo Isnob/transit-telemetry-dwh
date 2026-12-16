@@ -2,7 +2,7 @@ version: 2
 
 models:
   - name: route_tracks
-    description: "Нормализованные линии маршрутов (LINESTRING) и их длина в метрах"
+    description: "Нормализованные линии маршрутов (WKT) и длина в метрах"
     columns:
       - name: city_id
         tests: [not_null]
@@ -12,7 +12,7 @@ models:
         tests: [not_null]
       - name: shape_id
         tests: [not_null]
-      - name: geom
+      - name: wkt
         tests: [not_null]
       - name: length_m
         tests: [not_null]

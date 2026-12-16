@@ -11,7 +11,7 @@ from google.transit import gtfs_realtime_pb2
 from src.config import (
     BoundingBox,
     CityConfig,
-    get_kafka_config,
+    get_kafka_producer_config,
     load_cities,
 )
 
@@ -104,14 +104,11 @@ def poll_city(
 def main() -> None:
     """Опрашивает GTFS-RT всех городов из конфига каждые 20 сек и пишет в Kafka/DLQ."""
     cities = list(load_cities().values())
-    kafka_cfg = get_kafka_config(require_dlq=True)
-    if kafka_cfg.topic_dlq is None:
-        raise RuntimeError("Required environment variable KAFKA_TOPIC_DLQ is not set")
-    topic_dlq = kafka_cfg.topic_dlq
+    kafka_cfg = get_kafka_producer_config()
 
     producer = Producer({"bootstrap.servers": kafka_cfg.bootstrap_servers})
     city_names = ", ".join(c.city_id for c in cities)
-    print(f"[{city_names}] Publishing -> {kafka_cfg.topic_positions} (DLQ: {topic_dlq})")
+    print(f"[{city_names}] Publishing -> {kafka_cfg.topic_positions} (DLQ: {kafka_cfg.topic_dlq})")
 
     try:
         with ExitStack() as stack:
@@ -128,7 +125,7 @@ def main() -> None:
                             city,
                             producer,
                             kafka_cfg.topic_positions,
-                            topic_dlq,
+                            kafka_cfg.topic_dlq,
                         )
                         summary = f"[{city.city_id}] Published {valid_cnt} valid, {dlq_cnt} dlq"
                         if dlq_cnt > 0:

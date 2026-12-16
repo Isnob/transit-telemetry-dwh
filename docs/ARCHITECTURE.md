@@ -85,8 +85,6 @@ flowchart TD
 
 ## 4. Слои хранения и модель данных
 
-*(Историческая ER-схема legacy PostgreSQL-версии сохранена в [docs/schema.dbml](schema.dbml).)*
-
 ### 4.1. Топики Apache Kafka (режим KRaft)
 - `transit.gtfs_rt.vehicle_positions` — валидированные координаты, скорость, `trip_id`, `route_id`, `vehicle_id`, `event_ts`, `ingested_at`.
 - `transit.gtfs_rt.dlq` — отбракованные события с причиной `error_reason`.

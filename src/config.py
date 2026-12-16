@@ -8,36 +8,19 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 CITIES_CONFIG_FILE = BASE_DIR / "config" / "cities.yaml"
 
 
-def _load_dotenv(path: Path) -> None:
-    """Подгружает переменные из .env, не перезаписывая уже заданные в окружении (например, в Docker)."""
-    if not path.is_file():
-        return
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        os.environ.setdefault(key.strip(), value.strip().strip("'\""))
-
-
-_load_dotenv(BASE_DIR / ".env")
-
-
-def _require_env(name: str) -> str:
-    """Возвращает значение обязательной переменной окружения или падает с понятной ошибкой."""
-    value = os.environ.get(name, "").strip()
-    if not value:
-        raise RuntimeError(f"Required environment variable {name} is not set")
-    return value
-
-
 @dataclass(frozen=True)
-class KafkaConfig:
-    """Параметры подключения к Kafka."""
+class KafkaConsumerConfig:
+    """Параметры подключения к Kafka для чтения позиций."""
 
     bootstrap_servers: str
     topic_positions: str
-    topic_dlq: str | None = None
+
+
+@dataclass(frozen=True)
+class KafkaProducerConfig(KafkaConsumerConfig):
+    """Параметры подключения к Kafka для записи позиций и DLQ."""
+
+    topic_dlq: str
 
 
 @dataclass(frozen=True)
@@ -57,46 +40,32 @@ class LakehouseConfig:
         return f"s3://{self.minio_bucket}/"
 
 
-@dataclass(frozen=True)
-class TrinoConfig:
-    """Параметры подключения к Trino."""
-
-    host: str
-    port: int
-    user: str
-    catalog: str
-    schema: str
+def get_kafka_consumer_config() -> KafkaConsumerConfig:
+    """Читает параметры подключения к Kafka для консьюмера из переменных окружения."""
+    return KafkaConsumerConfig(
+        bootstrap_servers=os.environ["KAFKA_BOOTSTRAP_SERVERS"],
+        topic_positions=os.environ["KAFKA_TOPIC_POSITIONS"],
+    )
 
 
-def get_kafka_config(*, require_dlq: bool = False) -> KafkaConfig:
-    """Читает параметры подключения к Kafka из переменных окружения."""
-    return KafkaConfig(
-        bootstrap_servers=_require_env("KAFKA_BOOTSTRAP_SERVERS"),
-        topic_positions=_require_env("KAFKA_TOPIC_POSITIONS"),
-        topic_dlq=_require_env("KAFKA_TOPIC_DLQ") if require_dlq else os.environ.get("KAFKA_TOPIC_DLQ") or None,
+def get_kafka_producer_config() -> KafkaProducerConfig:
+    """Читает параметры подключения к Kafka для продюсера из переменных окружения."""
+    return KafkaProducerConfig(
+        bootstrap_servers=os.environ["KAFKA_BOOTSTRAP_SERVERS"],
+        topic_positions=os.environ["KAFKA_TOPIC_POSITIONS"],
+        topic_dlq=os.environ["KAFKA_TOPIC_DLQ"],
     )
 
 
 def get_lakehouse_config() -> LakehouseConfig:
     """Читает параметры MinIO и Iceberg REST Catalog из переменных окружения."""
     return LakehouseConfig(
-        minio_endpoint=_require_env("MINIO_ENDPOINT"),
-        minio_root_user=_require_env("MINIO_ROOT_USER"),
-        minio_root_password=_require_env("MINIO_ROOT_PASSWORD"),
-        minio_bucket=_require_env("MINIO_BUCKET"),
-        iceberg_rest_uri=_require_env("ICEBERG_REST_URI"),
-        iceberg_catalog=_require_env("ICEBERG_CATALOG"),
-    )
-
-
-def get_trino_config() -> TrinoConfig:
-    """Читает параметры подключения к Trino из переменных окружения."""
-    return TrinoConfig(
-        host=_require_env("TRINO_HOST"),
-        port=int(_require_env("TRINO_PORT")),
-        user=_require_env("TRINO_USER"),
-        catalog=_require_env("TRINO_CATALOG"),
-        schema=_require_env("TRINO_SCHEMA"),
+        minio_endpoint=os.environ["MINIO_ENDPOINT"],
+        minio_root_user=os.environ["MINIO_ROOT_USER"],
+        minio_root_password=os.environ["MINIO_ROOT_PASSWORD"],
+        minio_bucket=os.environ["MINIO_BUCKET"],
+        iceberg_rest_uri=os.environ["ICEBERG_REST_URI"],
+        iceberg_catalog=os.environ["ICEBERG_CATALOG"],
     )
 
 

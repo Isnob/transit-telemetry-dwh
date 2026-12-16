@@ -59,7 +59,7 @@ flowchart TD
 - **Инфраструктура и конфигурация (`docker-compose.yml`, `.env.example`, `src/config.py`, `config/`):**
   - Единый строгий подход к конфигурации:
     - в `docker-compose.yml` логины, пароли и порты БД/MinIO защищены через `:?set ... in .env`, а несекретные имена (`KAFKA_TOPIC_*`, `MINIO_BUCKET`) имеют дефолты `:-`;
-    - в `src/config.py` нет захардкоженных дефолтов — настройки читаются лениво функциями `get_kafka_config()`, `get_lakehouse_config()`, `get_trino_config()`, чтобы unit-тесты и сервисы без `.env` не падали при импорте.
+    - в `src/config.py` нет захардкоженных дефолтов — настройки читаются лениво функциями `get_kafka_config()`, `get_lakehouse_config()`, чтобы unit-тесты и сервисы без `.env` не падали при импорте.
   - Сервисы Lakehouse и оркестрации (`docker-compose.yml`, без профилей — весь стек поднимается одной командой):
     - `PostgreSQL 16` (`transit_postgres`, том `pg_data` — метаданные Iceberg REST) и `Apache Kafka 3.9.0` в режиме **KRaft** без Zookeeper (`transit_kafka`, том `kafka_data`, `-Xmx512m`);
     - **MinIO** (`pgsty/minio:RELEASE.2026-08-04T00-00-00Z`) + `minio-init` (`pgsty/mc:RELEASE.2026-12-07T07-00-00Z`) — S3-совместимое хранилище (порты `9000` API / `9001` Web UI, бакет `warehouse`);

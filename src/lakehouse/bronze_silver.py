@@ -7,7 +7,7 @@ from pyspark.sql import DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
 from pyspark.sql.types import DoubleType, LongType, StringType, StructField, StructType
 
-from src.config import BASE_DIR, get_kafka_config, get_lakehouse_config
+from src.config import BASE_DIR, get_kafka_consumer_config, get_lakehouse_config
 from src.lakehouse.spark_session import create_spark_session, ensure_namespaces
 
 KAFKA_PAYLOAD_SCHEMA = StructType(
@@ -118,7 +118,7 @@ def run_kafka_to_bronze(
 ) -> None:
     """Инкрементально читает Kafka (availableNow=True) и дописывает сырые события в Bronze."""
     lakehouse_cfg = get_lakehouse_config()
-    kafka_cfg = get_kafka_config()
+    kafka_cfg = get_kafka_consumer_config()
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
     own_spark = spark is None

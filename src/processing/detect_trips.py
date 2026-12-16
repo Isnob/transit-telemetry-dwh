@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from src.config import get_lakehouse_config
-from src.processing import utc_dt
+from src.processing.time_utils import utc_dt
 
 if TYPE_CHECKING:
     import pandas as pd

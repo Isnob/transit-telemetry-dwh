@@ -5,5 +5,3 @@ pandas<3.0
 pyarrow
 setuptools
 shapely
-trino
-confluent-kafka

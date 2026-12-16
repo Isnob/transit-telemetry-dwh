@@ -2,9 +2,9 @@ import pytest
 
 from src.config import (
     BASE_DIR,
-    get_kafka_config,
+    get_kafka_consumer_config,
+    get_kafka_producer_config,
     get_lakehouse_config,
-    get_trino_config,
     load_cities,
 )
 
@@ -33,22 +33,28 @@ class TestLoadCities:
 
 
 class TestEnvConfigLoaders:
-    def test_get_kafka_config_optional_vs_required_dlq(self, monkeypatch):
+    def test_get_kafka_consumer_config_does_not_require_dlq(self, monkeypatch):
         monkeypatch.setenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:29092")
         monkeypatch.setenv("KAFKA_TOPIC_POSITIONS", "pos")
         monkeypatch.delenv("KAFKA_TOPIC_DLQ", raising=False)
 
-        cfg = get_kafka_config()
+        cfg = get_kafka_consumer_config()
         assert cfg.bootstrap_servers == "kafka:29092"
         assert cfg.topic_positions == "pos"
-        assert cfg.topic_dlq is None
 
-        with pytest.raises(RuntimeError, match="KAFKA_TOPIC_DLQ"):
-            get_kafka_config(require_dlq=True)
+    def test_get_kafka_producer_config_requires_dlq(self, monkeypatch):
+        monkeypatch.setenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:29092")
+        monkeypatch.setenv("KAFKA_TOPIC_POSITIONS", "pos")
+        monkeypatch.delenv("KAFKA_TOPIC_DLQ", raising=False)
+
+        with pytest.raises(KeyError, match="KAFKA_TOPIC_DLQ"):
+            get_kafka_producer_config()
 
         monkeypatch.setenv("KAFKA_TOPIC_DLQ", "dlq")
-        cfg_with_dlq = get_kafka_config(require_dlq=True)
-        assert cfg_with_dlq.topic_dlq == "dlq"
+        cfg = get_kafka_producer_config()
+        assert cfg.bootstrap_servers == "kafka:29092"
+        assert cfg.topic_positions == "pos"
+        assert cfg.topic_dlq == "dlq"
 
     def test_get_lakehouse_config_reads_env_and_fails_when_missing(self, monkeypatch):
         monkeypatch.setenv("MINIO_ENDPOINT", "http://minio:9000")
@@ -64,22 +70,5 @@ class TestEnvConfigLoaders:
         assert cfg.iceberg_catalog == "iceberg"
 
         monkeypatch.delenv("ICEBERG_CATALOG", raising=False)
-        with pytest.raises(RuntimeError, match="ICEBERG_CATALOG"):
+        with pytest.raises(KeyError, match="ICEBERG_CATALOG"):
             get_lakehouse_config()
-
-    def test_get_trino_config_reads_env_and_fails_when_missing(self, monkeypatch):
-        monkeypatch.setenv("TRINO_HOST", "trino")
-        monkeypatch.setenv("TRINO_PORT", "8080")
-        monkeypatch.setenv("TRINO_USER", "transit")
-        monkeypatch.setenv("TRINO_CATALOG", "iceberg")
-        monkeypatch.setenv("TRINO_SCHEMA", "dwh")
-
-        cfg = get_trino_config()
-        assert cfg.host == "trino"
-        assert cfg.port == 8080
-        assert cfg.catalog == "iceberg"
-        assert cfg.schema == "dwh"
-
-        monkeypatch.delenv("TRINO_SCHEMA", raising=False)
-        with pytest.raises(RuntimeError, match="TRINO_SCHEMA"):
-            get_trino_config()

@@ -18,11 +18,21 @@ def load_cities(path: Path = CITIES_CONFIG_FILE) -> dict[str, dict]:
     cities: dict[str, dict] = {}
     for city_id, raw in raw_cities.items():
         ca_rel = raw.get("ca_file")
+        bbox = raw["bbox"]
+        default_center = {
+            "lat": round((bbox["lat_min"] + bbox["lat_max"]) / 2.0, 4),
+            "lon": round((bbox["lon_min"] + bbox["lon_max"]) / 2.0, 4),
+            "zoom": 12,
+        }
         cities[city_id] = {
             "city_id": city_id,
+            "display_name": raw.get("display_name") or city_id.upper(),
+            "country": raw.get("country") or "",
             "gtfs_rt_url": raw["gtfs_rt_url"],
             "timezone": raw["timezone"],
-            "bbox": raw["bbox"],
+            "bbox": bbox,
+            "center": raw.get("center") or default_center,
+            "landmarks": raw.get("landmarks") or [],
             "gtfs_rt_params": raw.get("gtfs_rt_params") or {},
             "gtfs_static_url": raw.get("gtfs_static_url"),
             "ca_file": (BASE_DIR / ca_rel) if ca_rel else None,

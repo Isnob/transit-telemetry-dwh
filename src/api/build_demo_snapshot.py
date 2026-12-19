@@ -614,8 +614,9 @@ def _synthesize_city_snapshot(city_id: str, gtfs: dict) -> dict:
                     band, hw_mult, stress = "night", 1.40, 0.68
 
                 h_sched = round(clamp(sched_hw_min * hw_mult, 3.5, 32.0), 1)
-                h_cv = clamp(headway_cv * (0.75 + 0.28 * stress), 0.12, 0.88)
-                h_act = round(h_sched * clamp(1.0 + (delivery_ratio - 1.0) * stress, 0.92, 1.32), 1)
+                wknd_cv_scale = 0.68 if is_wknd else 1.0
+                h_cv = clamp(headway_cv * wknd_cv_scale * (0.72 + 0.30 * stress), 0.10, 0.88)
+                h_act = round(h_sched * clamp(1.0 + (delivery_ratio - 1.0) * stress * (0.65 if is_wknd else 1.0), 0.94, 1.32), 1)
                 h_swt = round(h_sched / 2.0, 2)
                 h_awt = round((h_act / 2.0) * (1.0 + h_cv * h_cv), 2)
                 h_ewt = round(h_awt - h_swt, 2)

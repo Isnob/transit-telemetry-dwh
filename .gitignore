@@ -10,3 +10,6 @@ sql/test.sql
 dbt/target/
 dbt/logs/
 dbt/dbt_packages/
+web/node_modules/
+web/dist/
+*.tsbuildinfo

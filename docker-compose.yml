@@ -207,6 +207,31 @@ services:
       - airflow_logs:/opt/airflow/logs
     mem_limit: 2g
 
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    container_name: transit_web
+    restart: unless-stopped
+    depends_on:
+      trino:
+        condition: service_started
+    ports:
+      - "${WEB_PORT:-8000}:8000"
+    environment:
+      DATA_SOURCE: ${DATA_SOURCE:-auto}
+      TRINO_HOST: trino
+      TRINO_PORT: 8080
+      TRINO_USER: ${TRINO_USER:-transit}
+      TRINO_CATALOG: ${TRINO_CATALOG:-iceberg}
+      TRINO_SCHEMA: ${TRINO_SCHEMA:-dwh}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    mem_limit: 256m
+
 volumes:
   pg_data:
   kafka_data:

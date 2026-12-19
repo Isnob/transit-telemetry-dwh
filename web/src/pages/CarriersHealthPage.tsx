@@ -11,7 +11,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { ArrowRight, CheckCircle2, Database, Layers, ShieldAlert } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Database, Layers, ShieldAlert } from "lucide-react";
 import { api } from "../lib/api";
 import { fmtInt, fmtNum, fmtSigned, getModeMeta, pluralRu } from "../lib/format";
 import type {
@@ -21,6 +21,7 @@ import type {
   TransportMode,
 } from "../types/api";
 import { ModeBadge, RiskTierBadge } from "../components/Badges";
+import { InfoPopover } from "../components/InfoPopover";
 
 interface CarriersHealthPageProps {
   cityId: string;
@@ -118,7 +119,7 @@ export function CarriersHealthPage({
             }`}
           >
             <ShieldAlert className="h-3.5 w-3.5" />
-            Аудит перевозчиков (SLA)
+            Качество работы перевозчиков (SLA)
           </button>
           <button
             type="button"
@@ -128,13 +129,17 @@ export function CarriersHealthPage({
             }`}
           >
             <Database className="h-3.5 w-3.5" />
-            Здоровье Lakehouse и методология
+            Данные, конвейер и формулы
           </button>
         </div>
 
         {tab === "sla" && (
-          <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs shadow-2xs">
-            <span className="font-medium text-slate-600">Целевой порог регулярности SLA:</span>
+          <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs shadow-2xs">
+            <span className="font-medium text-slate-600">Минимальный порог по графику (SLA):</span>
+            <InfoPopover
+              title="Целевой порог контракта (SLA)"
+              description="Минимальный процент рейсов, которые перевозчик обязан выполнить в рамках планового интервала по брутто-контракту. Двигайте ползунок, чтобы смоделировать штрафные риски при разных требованиях."
+            />
             <input
               type="range"
               min={70}
@@ -142,7 +147,7 @@ export function CarriersHealthPage({
               step={1}
               value={slaTarget}
               onChange={(e) => setSlaTarget(Number(e.target.value))}
-              className="w-32 accent-blue-600"
+              className="w-28 accent-blue-600"
             />
             <span className="font-mono-num w-10 text-right font-bold text-blue-700">{slaTarget}%</span>
           </div>
@@ -210,13 +215,13 @@ export function CarriersHealthPage({
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
                     <th className="py-3 pr-3 pl-4">Перевозчик</th>
-                    <th className="px-3 py-3">Вид</th>
-                    <th className="px-3 py-3 text-right">Регулярность</th>
-                    <th className="px-3 py-3 text-right">Отклонение от SLA</th>
-                    <th className="px-3 py-3 text-right">EWT</th>
+                    <th className="px-3 py-3">Транспорт</th>
+                    <th className="px-3 py-3 text-right">По графику</th>
+                    <th className="px-3 py-3 text-right">Запас / дефицит SLA</th>
+                    <th className="px-3 py-3 text-right">Лишн. ожид. (EWT)</th>
                     <th className="px-3 py-3 text-right">Пачки / Разрывы</th>
-                    <th className="px-3 py-3 text-right">Маршруты ниже SLA</th>
-                    <th className="px-3 py-3">Риск</th>
+                    <th className="px-3 py-3 text-right">Ниже порога SLA</th>
+                    <th className="px-3 py-3">Уровень риска</th>
                     <th className="py-3 pr-4 pl-2 text-right" />
                   </tr>
                 </thead>
@@ -302,48 +307,70 @@ export function CarriersHealthPage({
 
           {/* City Telemetry & Data Quality Cards */}
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-            {healthRows.map((row) => (
-              <div key={row.city_id} className="rounded-xl border border-slate-200/90 bg-white p-5 shadow-2xs">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900">
-                      {row.display_name} <span className="font-mono-num text-xs font-normal text-slate-400">({row.city_id})</span>
-                    </h3>
-                    <p className="text-xs text-slate-500">Часовой пояс: {row.timezone}</p>
-                  </div>
-                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    {row.status === "healthy" ? "Healthy" : row.status}
-                  </span>
-                </div>
-
-                <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
-                  {[
-                    { k: "Лаг фида", v: row.feed_lag_minutes !== null ? `${row.feed_lag_minutes.toFixed(1)} мин` : "—" },
-                    { k: "Пинги (24ч)", v: fmtInt(row.pings_24h) },
-                    { k: "Покрытие GTFS", v: `${row.route_coverage_pct.toFixed(1)}%` },
-                    { k: "Матчинг плана", v: `${row.schedule_match_rate_pct.toFixed(1)}%` },
-                    { k: "Точный календарь", v: `${row.exact_calendar_match_pct.toFixed(1)}%` },
-                    { k: "Рейсы (24ч)", v: fmtInt(row.trips_24h) },
-                  ].map((m) => (
-                    <div key={m.k} className="rounded-lg border border-slate-100 bg-slate-50/60 px-3 py-2">
-                      <div className="text-[11px] text-slate-400">{m.k}</div>
-                      <div className="font-mono-num mt-0.5 text-sm font-bold text-slate-900">{m.v}</div>
+            {healthRows.map((row) => {
+              const statusMeta =
+                row.status === "healthy"
+                  ? {
+                      cls: "border-emerald-200 bg-emerald-50 text-emerald-700",
+                      label: "Работает штатно",
+                      Icon: CheckCircle2,
+                    }
+                  : row.status === "degraded"
+                    ? {
+                        cls: "border-amber-200 bg-amber-50 text-amber-700",
+                        label: "Задержка фида",
+                        Icon: Clock,
+                      }
+                    : {
+                        cls: "border-red-200 bg-red-50 text-red-700",
+                        label: "Нет свежих пингов",
+                        Icon: AlertTriangle,
+                      };
+              const StatusIcon = statusMeta.Icon;
+              return (
+                <div key={row.city_id} className="rounded-xl border border-slate-200/90 bg-white p-5 shadow-2xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        {row.display_name} <span className="font-mono-num text-xs font-normal text-slate-400">({row.city_id})</span>
+                      </h3>
+                      <p className="text-xs text-slate-500">Часовой пояс: {row.timezone}</p>
                     </div>
-                  ))}
-                </div>
+                    <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold ${statusMeta.cls}`}>
+                      <StatusIcon className="h-3.5 w-3.5" />
+                      {statusMeta.label}
+                    </span>
+                  </div>
 
-                <div className="mt-3 text-[11px] leading-relaxed text-slate-500">
-                  В справочнике GTFS Static:{" "}
-                  <b className="font-mono-num text-slate-700">{fmtInt(row.gtfs_routes_cnt)}</b>{" "}
-                  {pluralRu(row.gtfs_routes_cnt, "маршрут", "маршрута", "маршрутов")} и{" "}
-                  <b className="font-mono-num text-slate-700">{fmtInt(row.gtfs_stops_cnt)}</b>{" "}
-                  {pluralRu(row.gtfs_stops_cnt, "остановка", "остановки", "остановок")} (включая технические). Гибридный
-                  план расписания объединяет <code className="rounded bg-slate-100 px-1">frequencies.csv</code> и расчёт из{" "}
-                  <code className="rounded bg-slate-100 px-1">stop_times.csv</code>.
+                  <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    {[
+                      { k: "Задержка фида", v: row.feed_lag_minutes !== null ? `${row.feed_lag_minutes.toFixed(1)} мин` : "—" },
+                      { k: "Всего GPS-пингов", v: fmtInt(row.total_pings_cnt) },
+                      { k: "Пингов за 24ч", v: fmtInt(row.pings_24h) },
+                      { k: "Покрытие маршрутов", v: `${row.route_coverage_pct.toFixed(1)}%` },
+                      { k: "Точный календарь", v: `${row.exact_calendar_match_pct.toFixed(1)}%` },
+                      { k: "Всего рейсов", v: fmtInt(row.total_trips_cnt) },
+                    ].map((m) => (
+                      <div key={m.k} className="rounded-lg border border-slate-100 bg-slate-50/60 px-3 py-2">
+                        <div className="text-[11px] text-slate-400">{m.k}</div>
+                        <div className="font-mono-num mt-0.5 text-sm font-bold text-slate-900">{m.v}</div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="mt-3 text-[11px] leading-relaxed text-slate-500">
+                    Зафиксированы пинги по{" "}
+                    <b className="font-mono-num text-slate-700">{fmtInt(row.routes_observed_total)}</b> из{" "}
+                    <b className="font-mono-num text-slate-700">{fmtInt(row.gtfs_routes_cnt)}</b>{" "}
+                    {pluralRu(row.gtfs_routes_cnt, "маршрута", "маршрутов", "маршрутов")} GTFS Static (
+                    <b className="font-mono-num text-slate-700">{fmtInt(row.gtfs_stops_cnt)}</b>{" "}
+                    {pluralRu(row.gtfs_stops_cnt, "остановка", "остановки", "остановок")}, всего{" "}
+                    <b className="font-mono-num text-slate-700">{fmtInt(row.total_arrivals_cnt)}</b> прибытий и{" "}
+                    <b className="font-mono-num text-slate-700">{fmtInt(row.valid_headways_cnt)}</b> интервалов).
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Transparent Analytical Methodology */}

@@ -8,7 +8,7 @@ import {
   X,
 } from "lucide-react";
 import type { CityInfo, DataSourceMeta } from "../types/api";
-import { cityDisplayRu, fmtInt } from "../lib/format";
+import { cityDisplayRu, fmtInt, pluralRu } from "../lib/format";
 
 export type NavSection = "overview" | "routes" | "bottlenecks" | "location" | "carriers";
 
@@ -24,11 +24,11 @@ interface SidebarProps {
 }
 
 const NAV_ITEMS: { id: NavSection; label: string; desc: string; icon: typeof Activity }[] = [
-  { id: "overview", label: "Обзор сети", desc: "EWT, пульс и тренды", icon: Activity },
-  { id: "routes", label: "Маршруты", desc: "Паспорт и 1D-профиль", icon: Route },
-  { id: "bottlenecks", label: "Узкие перегоны", desc: "Карта TTI / BTI заторов", icon: Gauge },
-  { id: "location", label: "Оценка локации", desc: "API /location-score", icon: MapPin },
-  { id: "carriers", label: "Перевозчики и DWH", desc: "SLA и свежесть Lakehouse", icon: ShieldCheck },
+  { id: "overview", label: "Обзор сети", desc: "Ожидание, интервалы и тренды", icon: Activity },
+  { id: "routes", label: "Маршруты", desc: "Рейтинг, карты и разбор рейсов", icon: Route },
+  { id: "bottlenecks", label: "Узкие перегоны", desc: "Карта пробок и скоростей", icon: Gauge },
+  { id: "location", label: "Оценка локации", desc: "Доступность точки на карте", icon: MapPin },
+  { id: "carriers", label: "Перевозчики и DWH", desc: "Контракты (SLA) и данные", icon: ShieldCheck },
 ];
 
 export function Sidebar({
@@ -41,7 +41,10 @@ export function Sidebar({
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
-  const isLive = dataSource?.mode === "live_trino";
+  const catalogLabel =
+    dataSource?.catalog && dataSource?.schema_name
+      ? `${dataSource.catalog}.${dataSource.schema_name}`
+      : "iceberg.dwh";
 
   const content = (
     <aside className="flex h-full w-64 flex-col border-r border-slate-200 bg-white">
@@ -95,7 +98,7 @@ export function Sidebar({
                     {cityDisplayRu(c.city_id, c.display_name)}
                   </div>
                   <div className="mt-0.5 text-[11px] text-slate-500">
-                    {fmtInt(c.stops_cnt)} активн. ост. · {c.modes.length} вида
+                    {fmtInt(c.stops_cnt)} активн. ост. · {c.modes.length} {pluralRu(c.modes.length, "вид", "вида", "видов")}
                   </div>
                 </div>
                 <span
@@ -150,28 +153,18 @@ export function Sidebar({
         })}
       </nav>
 
-      {/* Honest Data Source & OpenAPI footer */}
+      {/* Live Trino Data Source & OpenAPI footer */}
       <div className="border-t border-slate-100 p-3.5">
         <div
-          className={`rounded-lg border p-2.5 text-[11px] ${
-            isLive
-              ? "border-emerald-200 bg-emerald-50/70 text-emerald-900"
-              : "border-amber-200 bg-amber-50/70 text-amber-900"
-          }`}
-          title={dataSource?.fallback_reason ?? dataSource?.label}
+          className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-2.5 text-[11px] text-emerald-900"
+          title={dataSource?.label ?? "Live Lakehouse · Trino Iceberg"}
         >
           <div className="flex items-center gap-1.5 font-semibold">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                isLive ? "animate-pulse bg-emerald-500" : "bg-amber-500"
-              }`}
-            />
-            <span>{isLive ? "Live · Trino Iceberg" : "Demo · Реальный GTFS"}</span>
+            <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+            <span>Live · Trino Iceberg</span>
           </div>
           <p className="mt-1 leading-snug opacity-80">
-            {isLive
-              ? "Живые Gold-витрины DWH"
-              : "Реальная геометрия GTFS СПб и Тампере + синтетика телеметрии"}
+            Реальные витрины DWH (<span className="font-mono-num">{catalogLabel}</span>)
           </p>
         </div>
 

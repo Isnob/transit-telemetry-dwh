@@ -61,9 +61,9 @@ stop_agg AS (
         COUNT(*) AS valid_headways_cnt,
         ROUND(AVG(CAST(actual_headway_sec AS DOUBLE)) / 60.0, 1) AS avg_actual_headway_min,
         ROUND(AVG(CAST(scheduled_headway_sec AS DOUBLE)) / 60.0, 1) AS avg_scheduled_headway_min,
-        ROUND(100.0 * AVG(CASE WHEN is_bunched THEN 1.0 ELSE 0.0 END), 1) AS bunching_rate_pct,
-        ROUND(100.0 * AVG(CASE WHEN is_gap THEN 1.0 ELSE 0.0 END), 1) AS gap_rate_pct,
-        ROUND(100.0 * AVG(CASE WHEN is_adherent IS NOT NULL THEN CASE WHEN is_adherent THEN 1.0 ELSE 0.0 END END), 1) AS headway_adherence_pct
+        ROUND(100e0 * AVG(CASE WHEN is_bunched THEN 1e0 ELSE 0e0 END), 1) AS bunching_rate_pct,
+        ROUND(100e0 * AVG(CASE WHEN is_gap THEN 1e0 ELSE 0e0 END), 1) AS gap_rate_pct,
+        ROUND(100e0 * AVG(CASE WHEN is_adherent IS NOT NULL THEN CASE WHEN is_adherent THEN 1e0 ELSE 0e0 END END), 1) AS headway_adherence_pct
     FROM {{ ref('mart_headways') }}
     WHERE NOT is_service_break
     GROUP BY city_id, route_id, direction_id, stop_id

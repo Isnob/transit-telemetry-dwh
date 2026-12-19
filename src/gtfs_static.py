@@ -264,7 +264,12 @@ def _load_csv_to_iceberg(
         print(f"[{city_id}] Skipped {table_name} ({csv_path.name} not found)")
         return
 
-    raw_df = spark.read.option("header", "true").option("encoding", "UTF-8").csv(str(csv_path))
+    raw_df = (
+        spark.read.option("header", "true")
+        .option("encoding", "UTF-8")
+        .option("escape", '"')
+        .csv(str(csv_path))
+    )
     existing_cols = set(raw_df.columns)
     projected_cols = [F.lit(city_id).alias("city_id")]
     for field in schema.fields:

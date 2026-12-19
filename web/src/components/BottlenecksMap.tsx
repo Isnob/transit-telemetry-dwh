@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import type { BottleneckSegment } from "../types/api";
-import { btiToColor, getModeMeta, speedToColor, ttiToColor } from "../lib/format";
+import { btiToColor, fmtDurationSec, getModeMeta, speedToColor, ttiToColor } from "../lib/format";
 
 const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 const TILE_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
@@ -112,10 +112,10 @@ export function BottlenecksMap({
 
       const modeLabel = getModeMeta(seg.transport_mode).short;
       poly.bindTooltip(
-        `<div style="min-width:190px">
+        `<div style="min-width:205px">
           <div style="font-weight:700;margin-bottom:2px">${esc(modeLabel)} №${esc(seg.route_short_name)} · ${esc(seg.from_stop_name)} → ${esc(seg.to_stop_name)}</div>
           <div style="color:#334155">Скорость: <b>${seg.median_speed_kmh.toFixed(1)} км/ч</b> (своб. ${seg.free_flow_speed_kmh.toFixed(1)})</div>
-          <div style="color:#64748B">TTI ${seg.travel_time_index.toFixed(2)}× · BTI ${seg.buffer_time_index.toFixed(2)} · +${Math.round(seg.delay_sec_per_trip)}с/рейс</div>
+          <div style="color:#64748B">Замедление ${seg.travel_time_index.toFixed(2)}× · Разброс ${seg.buffer_time_index.toFixed(2)} · +${esc(fmtDurationSec(seg.delay_sec_per_trip))}/рейс</div>
         </div>`,
         { sticky: true },
       );
@@ -177,7 +177,7 @@ export function BottlenecksMap({
       <div ref={containerRef} className="h-full w-full" />
       <div className="pointer-events-none absolute right-3 bottom-3 z-[400] flex flex-wrap items-center gap-2.5 rounded-lg border border-slate-200/90 bg-white/95 px-3 py-1.5 text-[11px] text-slate-600 shadow-xs backdrop-blur-xs">
         <span className="font-semibold text-slate-500">
-          {colorBy === "speed" ? "Скорость:" : colorBy === "tti" ? "TTI:" : "BTI:"}
+          {colorBy === "speed" ? "Скорость:" : colorBy === "tti" ? "Замедление (TTI):" : "Нестабильность (BTI):"}
         </span>
         {legendItems.map((it) => (
           <span key={it.label} className="inline-flex items-center gap-1">

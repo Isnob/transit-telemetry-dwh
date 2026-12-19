@@ -74,13 +74,13 @@
 
 Поверх Gold DWH работает **FastAPI + React 19 + TypeScript + Tailwind + Leaflet + Recharts** (`src/api/` + `web/`):
 
-1. **Обзор сети (*Network Pulse*)** — сводные KPI (Reliability Score, EWT, Adherence, Bunching/Gaps, Commercial Speed), суточный пульс AWT/SWT/EWT, сравнение видов транспорта (трамвай vs троллейбус vs автобус), 14-дневный тренд и кликабельные списки проблемных маршрутов и перегонов.
-2. **Паспорта маршрутов и 1D-профиль** — фильтруемый рейтинг всех маршрутов + детальный паспорт каждого направления: реальная геометрия трассы на карте OpenStreetMap, 4-компонентная декомпозиция рейтинга, гистограмма отношения `actual/scheduled`, 1D-кривая накопления пачек (`0% → 100%`) и почасовой профиль.
-3. **Карта узких перегонов (*Corridor Bottlenecks*)** — геопространственная карта с переключением метрики (`Скорость` / `TTI` / `BTI`), фильтром статистической значимости (`≥ N рейсов`), «лестницей скоростей» (`P85 → вне пика → медиана → час пик`) и автоматическим транспортным диагнозом узла.
-4. **Оценка локации (`/api/v1/location-score`)** — клик в любую точку СПб (8 796 остановок) или Тампере (3 421 остановка), настраиваемый радиус 250–1000 м, учёт непрямолинейности уличной сети (`×1.25`), дедупликация маршрутов, разрыв **«Бумажный транспорт vs Факт»** и живой `curl`-пример B2B API.
+1. **Обзор сети (*Network Pulse*)** — сводные KPI (Индекс надёжности, лишнее ожидание EWT, прибытие по графику, сбойные интервалы, средняя скорость), почасовая динамика по реальным наблюдаемым часам, сравнение видов транспорта, динамика по дням и кликабельные списки проблемных маршрутов и перегонов.
+2. **Паспорта маршрутов** — фильтруемый рейтинг всех маршрутов + детальный паспорт каждого направления: реальная геометрия трассы на карте OpenStreetMap, 4-компонентная декомпозиция рейтинга, распределение интервалов, профиль деградации графика от старта к финишу (`0% → 100%`) и почасовой профиль.
+3. **Карта узких перегонов (*Corridor Bottlenecks*)** — геопространственная карта с переключением метрики (`Скорость` / `Замедление (TTI)` / `Нестабильность (BTI)`), фильтром статистической значимости (`≥ N рейсов`), «лестницей скоростей» (`P85 → вне пика → медиана → час пик`) и правилом классификации узла.
+4. **Оценка локации (`/api/v1/location-score`)** — клик в любую точку СПб или Тампере, настраиваемый радиус 250–1000 м, учёт непрямолинейности уличной сети (`×1.25`), дедупликация маршрутов, сравнение **«Реальный подвоз vs расписание»** и живой `curl`-пример B2B API.
 5. **Перевозчики (SLA) и здоровье Lakehouse** — интерактивный симулятор целевого порога регулярности брутто-контракта (`70%–95%`), статус конвейера по городам и справочник формул.
 
-> **Честный режим источников (`DATA_SOURCE=auto|trino|demo`):** при запуске в `auto` сервис подключается к живому Trino (`Live · Trino Iceberg`); если Trino ещё не поднят или пуст — переключается на `Demo Snapshot` на базе **реальной топологии GTFS СПб и Тампере** с явным индикатором в интерфейсе.
+> **Только реальные данные (`Live · Trino Iceberg`):** веб-интерфейс и REST API работают напрямую поверх живых Gold-витрин `iceberg.dwh.*` в Trino без синтетических и демо-подстановок.
 
 ---
 
@@ -156,19 +156,10 @@ docker compose up -d --build
 | **Trino UI** | `http://localhost:8081` | SQL-движок поверх Iceberg |
 | **MinIO Console** | `http://localhost:9001` | Обзор S3-бакета `warehouse` |
 
-### Вариант 2. Мгновенный локальный запуск веб-интерфейса (без Docker, Demo Snapshot)
-
-```bash
-# 1. Установить зависимости API и собрать фронтенд
-pip install -r requirements-api.txt
-cd web && npm ci && npm run build && cd ..
-
-# 2. Запустить FastAPI (раздаёт API + SPA на :8000)
-DATA_SOURCE=demo uvicorn src.api.app:app --host 127.0.0.1 --port 8000
-```
+### Локальная разработка: тесты, линтер, dbt и фронтенд
 
 <details>
-<summary><strong>Локальная разработка: тесты, линтер, проверка dbt и пересборка Demo Snapshot</strong></summary>
+<summary><strong>Команды для разработчиков</strong></summary>
 
 ```bash
 # Линтинг кода (как в CI)
@@ -177,15 +168,15 @@ ruff check src tests dags
 # Юнит- и API-тесты (50 тестов: ingestion, 1D-геометрия, кольцевые рейсы, математика EWT/Location Score, FastAPI)
 python -m pytest -v
 
-# Проверка графа dbt (13 моделей, 3 снапшота, 97 тестов)
-TRINO_HOST=localhost TRINO_PORT=8081 TRINO_USER=transit TRINO_CATALOG=iceberg TRINO_SCHEMA=dwh \
-  dbt parse --project-dir dbt --profiles-dir dbt
+# Запуск API локально против работающего Trino (:8081)
+TRINO_HOST=127.0.0.1 TRINO_PORT=8081 uvicorn src.api.app:app --host 127.0.0.1 --port 8000
+
+# Полная пересборка Gold-витрин и прогон всех 113 шагов dbt в Docker
+docker exec transit_airflow /opt/airflow/dbt_venv/bin/dbt build --threads 2 \
+  --project-dir /opt/airflow/app/dbt --profiles-dir /opt/airflow/app/dbt
 
 # Проверка TypeScript и сборка фронтенда
 cd web && npm run typecheck && npm run build
-
-# Пересборка демо-снапшота из свежих data/gtfs_{spb,tampere}/
-python -m src.api.build_demo_snapshot
 ```
 
 </details>
@@ -198,7 +189,7 @@ python -m src.api.build_demo_snapshot
 DE_DWH_proj/
 ├── config/
 │   ├── cities.yaml                  # Декларативная конфигурация городов, bbox и ориентиров
-│   └── trino/catalog/               # Конфиг Iceberg-каталога для Trino 468
+│   └── trino/                       # Настройки JVM/памяти Trino 468 и Iceberg-каталога
 ├── dags/                            # Airflow DAGs (bronze_silver, transit_processing, gtfs_static)
 ├── dbt/
 │   ├── models/staging/              # route_tracks, route_stops, route_catalog, гибридный route_headways_plan
@@ -213,7 +204,7 @@ DE_DWH_proj/
 │   ├── route_geometry.py            # Распределённое построение треков и 1D-проекций остановок
 │   ├── detect_trips.py              # State machine полных и кольцевых рейсов (applyInPandas + Arrow)
 │   ├── detect_arrivals.py           # Интерполяция прибытий на остановки
-│   └── api/                         # FastAPI serving layer, математика EWT/Location Score, Trino & Demo репозитории
+│   └── api/                         # FastAPI serving layer, математика EWT/Location Score и Trino-репозиторий
 ├── web/                             # React 19 + TypeScript + Vite + Tailwind + Leaflet + Recharts SPA
 ├── tests/                           # 50 тестов (config, ingestion, lakehouse, processing, api + math)
 ├── .github/workflows/ci.yml         # CI: Ruff + Pytest + dbt parse + Web TypeScript/Vite build

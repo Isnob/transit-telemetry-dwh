@@ -23,8 +23,8 @@ WITH stop_route_rates AS (
             SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN POWER(CAST(scheduled_headway_sec AS DOUBLE), 2) END)
             / NULLIF(2.0 * SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN CAST(scheduled_headway_sec AS DOUBLE) END), 0.0)
         ) AS route_stop_ewt_sec,
-        AVG(CASE WHEN is_bunched THEN 1.0 ELSE 0.0 END) AS bunching_rate,
-        AVG(CASE WHEN is_adherent IS NOT NULL THEN CASE WHEN is_adherent THEN 1.0 ELSE 0.0 END END) AS adherence_rate
+        AVG(CASE WHEN is_bunched THEN 1e0 ELSE 0e0 END) AS bunching_rate,
+        AVG(CASE WHEN is_adherent IS NOT NULL THEN CASE WHEN is_adherent THEN 1e0 ELSE 0e0 END END) AS adherence_rate
     FROM {{ ref('mart_headways') }}
     WHERE NOT is_service_break
     GROUP BY

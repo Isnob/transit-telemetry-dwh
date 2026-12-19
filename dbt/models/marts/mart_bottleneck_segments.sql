@@ -49,7 +49,7 @@ trip_stops AS (
         a.direction_id,
         a.stop_id,
         a.arrival_ts,
-        hour(from_unixtime(a.arrival_ts) AT TIME ZONE COALESCE(ci.timezone, 'UTC')) AS local_hour,
+        hour(at_timezone(from_unixtime(a.arrival_ts), COALESCE(ci.timezone, 'UTC'))) AS local_hour,
         ors.stop_pos,
         ors.stop_rank,
         mt.length_m

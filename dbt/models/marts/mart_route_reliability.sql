@@ -44,10 +44,10 @@ headway_agg AS (
         approx_percentile(CAST(actual_headway_sec AS DOUBLE), 0.9) AS p90_actual_headway_sec,
         STDDEV_POP(CAST(actual_headway_sec AS DOUBLE)) AS std_actual_headway_sec,
         AVG(CAST(scheduled_headway_sec AS DOUBLE)) AS avg_scheduled_headway_sec,
-        100.0 * AVG(CASE WHEN is_bunched THEN 1.0 ELSE 0.0 END) AS bunching_rate_pct,
-        100.0 * AVG(CASE WHEN is_gap THEN 1.0 ELSE 0.0 END) AS gap_rate_pct,
-        100.0 * AVG(CASE WHEN is_adherent IS NOT NULL THEN CASE WHEN is_adherent THEN 1.0 ELSE 0.0 END END) AS headway_adherence_pct,
-        100.0 * AVG(CASE WHEN scheduled_headway_sec IS NOT NULL THEN 1.0 ELSE 0.0 END) AS schedule_match_pct
+        100e0 * AVG(CASE WHEN is_bunched THEN 1e0 ELSE 0e0 END) AS bunching_rate_pct,
+        100e0 * AVG(CASE WHEN is_gap THEN 1e0 ELSE 0e0 END) AS gap_rate_pct,
+        100e0 * AVG(CASE WHEN is_adherent IS NOT NULL THEN CASE WHEN is_adherent THEN 1e0 ELSE 0e0 END END) AS headway_adherence_pct,
+        100e0 * AVG(CASE WHEN scheduled_headway_sec IS NOT NULL THEN 1e0 ELSE 0e0 END) AS schedule_match_pct
     FROM {{ ref('mart_headways') }}
     WHERE NOT is_service_break
     GROUP BY city_id, route_id, direction_id

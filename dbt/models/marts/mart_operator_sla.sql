@@ -46,10 +46,10 @@ headway_by_op AS (
         transport_mode,
         COUNT(*) AS valid_headways_cnt,
         COUNT(DISTINCT vehicle_id) AS active_vehicles_cnt,
-        ROUND(100.0 * AVG(CASE WHEN is_adherent IS NOT NULL THEN CASE WHEN is_adherent THEN 1.0 ELSE 0.0 END END), 1) AS regularity_pct,
-        ROUND(100.0 * AVG(CASE WHEN NOT is_bunched AND NOT is_gap THEN 1.0 ELSE 0.0 END), 1) AS no_anomaly_rate_pct,
-        ROUND(100.0 * AVG(CASE WHEN is_bunched THEN 1.0 ELSE 0.0 END), 1) AS bunching_rate_pct,
-        ROUND(100.0 * AVG(CASE WHEN is_gap THEN 1.0 ELSE 0.0 END), 1) AS gap_rate_pct
+        ROUND(100e0 * AVG(CASE WHEN is_adherent IS NOT NULL THEN CASE WHEN is_adherent THEN 1e0 ELSE 0e0 END END), 1) AS regularity_pct,
+        ROUND(100e0 * AVG(CASE WHEN NOT is_bunched AND NOT is_gap THEN 1e0 ELSE 0e0 END), 1) AS no_anomaly_rate_pct,
+        ROUND(100e0 * AVG(CASE WHEN is_bunched THEN 1e0 ELSE 0e0 END), 1) AS bunching_rate_pct,
+        ROUND(100e0 * AVG(CASE WHEN is_gap THEN 1e0 ELSE 0e0 END), 1) AS gap_rate_pct
     FROM {{ ref('mart_headways') }}
     WHERE NOT is_service_break
     GROUP BY city_id, operator_name, transport_mode

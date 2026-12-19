@@ -56,6 +56,7 @@ export const GRADE_STYLE: Record<ReliabilityGrade, { bg: string; text: string; b
   C: { bg: "bg-amber-50", text: "text-amber-700", border: "border-amber-200", hex: "#D97706" },
   D: { bg: "bg-orange-50", text: "text-orange-700", border: "border-orange-200", hex: "#EA580C" },
   F: { bg: "bg-red-50", text: "text-red-700", border: "border-red-200", hex: "#DC2626" },
+  "—": { bg: "bg-slate-100", text: "text-slate-500", border: "border-slate-200", hex: "#64748B" },
 };
 
 export const BOTTLENECK_CLASS_META: Record<
@@ -158,6 +159,17 @@ export function fmtShortDate(iso: string): string {
   const parts = iso.split("-");
   if (parts.length !== 3) return iso;
   return `${parts[2]}.${parts[1]}`;
+}
+
+export function fmtDurationSec(sec: number | null | undefined): string {
+  if (sec === null || sec === undefined || Number.isNaN(sec)) return "—";
+  const rounded = Math.round(sec);
+  if (rounded < 90) return `${rounded} сек`;
+  return `${(rounded / 60).toFixed(1)} мин`;
+}
+
+export function fmtDirectionLabel(directionId: number): string {
+  return directionId === 0 ? "Туда" : "Обратно";
 }
 
 export function cityDisplayRu(cityId: string, fallback: string): string {

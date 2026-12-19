@@ -4,8 +4,10 @@ WITH ping_health AS (
         city_id,
         MAX(ingested_ts) AS last_ingested_ts,
         MAX(event_ts) AS last_event_ts,
+        COUNT(*) AS total_pings_cnt,
         COUNT_IF(ingested_ts >= current_timestamp - INTERVAL '24' HOUR) AS pings_24h,
         COUNT(DISTINCT CASE WHEN ingested_ts >= current_timestamp - INTERVAL '1' HOUR THEN vehicle_id END) AS active_vehicles_1h,
+        COUNT(DISTINCT route_id) AS routes_observed_total,
         COUNT(DISTINCT CASE WHEN ingested_ts >= current_timestamp - INTERVAL '24' HOUR THEN route_id END) AS routes_with_pings_24h
     FROM {{ source('silver_data', 'vehicle_positions') }}
     GROUP BY city_id
@@ -44,8 +46,8 @@ schedule_health AS (
     SELECT
         city_id,
         COUNT(*) AS valid_headways_cnt,
-        ROUND(100.0 * AVG(CASE WHEN schedule_match_type <> 'unmatched' THEN 1.0 ELSE 0.0 END), 1) AS schedule_match_rate_pct,
-        ROUND(100.0 * AVG(CASE WHEN schedule_match_type = 'exact_calendar' THEN 1.0 ELSE 0.0 END), 1) AS exact_calendar_match_pct
+        ROUND(100e0 * AVG(CASE WHEN schedule_match_type <> 'unmatched' THEN 1e0 ELSE 0e0 END), 1) AS schedule_match_rate_pct,
+        ROUND(100e0 * AVG(CASE WHEN schedule_match_type = 'exact_calendar' THEN 1e0 ELSE 0e0 END), 1) AS exact_calendar_match_pct
     FROM {{ ref('mart_headways') }}
     WHERE NOT is_service_break
     GROUP BY city_id
@@ -55,13 +57,15 @@ SELECT
     c.timezone,
     ph.last_ingested_ts,
     ROUND(CAST(date_diff('second', ph.last_ingested_ts, current_timestamp) AS DOUBLE) / 60.0, 1) AS feed_lag_minutes,
+    COALESCE(ph.total_pings_cnt, 0) AS total_pings_cnt,
     COALESCE(ph.pings_24h, 0) AS pings_24h,
     COALESCE(ph.active_vehicles_1h, 0) AS active_vehicles_1h,
+    COALESCE(ph.routes_observed_total, 0) AS routes_observed_total,
     COALESCE(ph.routes_with_pings_24h, 0) AS routes_with_pings_24h,
     COALESCE(gc.gtfs_routes_cnt, 0) AS gtfs_routes_cnt,
     COALESCE(sc.gtfs_stops_cnt, 0) AS gtfs_stops_cnt,
     ROUND(
-        100.0 * CAST(COALESCE(ph.routes_with_pings_24h, 0) AS DOUBLE) / NULLIF(CAST(gc.gtfs_routes_cnt AS DOUBLE), 0.0),
+        100.0 * CAST(COALESCE(ph.routes_observed_total, 0) AS DOUBLE) / NULLIF(CAST(gc.gtfs_routes_cnt AS DOUBLE), 0.0),
         1
     ) AS route_coverage_pct,
     COALESCE(th.total_trips_cnt, 0) AS total_trips_cnt,

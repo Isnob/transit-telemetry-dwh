@@ -6,14 +6,14 @@ import os
 from functools import lru_cache
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from src.api.repository import (
-    DemoAnalyticsRepository,
-    TrinoAnalyticsRepository,
+    AnalyticsRepository,
+    RepositoryUnavailableError,
     create_repository,
 )
 from src.api.schemas import (
@@ -30,32 +30,34 @@ from src.api.schemas import (
 from src.config import BASE_DIR
 
 FRONTEND_DIST_DIR = BASE_DIR / "web" / "dist"
-AnalyticsRepo = DemoAnalyticsRepository | TrinoAnalyticsRepository
 
 
 @lru_cache(maxsize=1)
-def get_repository() -> AnalyticsRepo:
-    """Ленивая инициализация репозитория (переопределяется в тестах через dependency_overrides)."""
+def get_repository() -> AnalyticsRepository:
+    """Ленивая инициализация Trino-репозитория (переопределяется в тестах через dependency_overrides)."""
     return create_repository()
 
 
-RepoDep = Annotated[AnalyticsRepo, Depends(get_repository)]
+RepoDep = Annotated[AnalyticsRepository, Depends(get_repository)]
 
 
-def create_app(repo: AnalyticsRepo | None = None) -> FastAPI:
+def create_app(repo: AnalyticsRepository | None = None) -> FastAPI:
     """Фабрика FastAPI-приложения с чистой DI-подстановкой репозитория."""
     app = FastAPI(
         title="TransitPulse Analytics API",
         description=(
             "Multi-city public transit reliability, corridor bottleneck, gross-contract SLA, "
-            "and spatial `/location-score` API over Apache Iceberg + Trino Gold DWH."
+            "and spatial `/location-score` API over live Apache Iceberg + Trino Gold DWH."
         ),
-        version="2.0.0",
+        version="2.1.0",
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
     )
 
-    cors_origins = os.environ.get("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000").split(",")
+    cors_origins = os.environ.get(
+        "CORS_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000",
+    ).split(",")
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[o.strip() for o in cors_origins if o.strip()],
@@ -65,6 +67,10 @@ def create_app(repo: AnalyticsRepo | None = None) -> FastAPI:
 
     if repo is not None:
         app.dependency_overrides[get_repository] = lambda: repo
+
+    @app.exception_handler(RepositoryUnavailableError)
+    def handle_repo_unavailable(_request: Request, exc: RepositoryUnavailableError) -> JSONResponse:
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
 
     @app.get("/api/v1/health", response_model=HealthResponse, tags=["System"])
     def health(active_repo: RepoDep):

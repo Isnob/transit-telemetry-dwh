@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import { fmtSigned } from "../lib/format";
 import type { CityInfo, DataSourceMeta, LocationScoreResponse } from "../types/api";
 import { ModeBadge } from "../components/Badges";
+import { InfoPopover } from "../components/InfoPopover";
 import { LocationMap } from "../components/LocationMap";
 
 interface LocationScorePageProps {
@@ -146,7 +147,7 @@ export function LocationScorePage({ city, onDataSource }: LocationScorePageProps
               }`}
             >
               <Code2 className="h-3.5 w-3.5" />
-              REST API
+              Пример API-запроса
             </button>
           </div>
         </div>
@@ -192,9 +193,17 @@ export function LocationScorePage({ city, onDataSource }: LocationScorePageProps
             <div className="space-y-4">
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
-                    Transit Access Score
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+                      Оценка доступности точки
+                    </span>
+                    <InfoPopover
+                      title="Индекс транспортной доступности (0–100)"
+                      description="Оценивает, насколько удобно добираться до этой точки на общественном транспорте: учитывает фактическую частоту прибытий, разнообразие маршрутов/видов транспорта и соблюдение расписания."
+                      formula="0.50·Подвоз + 0.25·Разнообразие + 0.25·Надёжность"
+                      benchmark="≥ 85 — ключевой узел, 65–84 — высокая, < 25 — транспортная пустыня"
+                    />
+                  </div>
                   <span
                     className={`rounded-lg border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap ${tierStyle.bg} ${tierStyle.border} ${tierStyle.text}`}
                   >
@@ -234,7 +243,14 @@ export function LocationScorePage({ city, onDataSource }: LocationScorePageProps
               {/* Paper Transit vs Reality Card */}
               <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3">
                 <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 uppercase">
-                  <span>«Бумажный транспорт» vs Факт</span>
+                  <span className="inline-flex items-center gap-1">
+                    <span>Реальный подвоз vs расписание</span>
+                    <InfoPopover
+                      title="Факт против «бумажного» расписания"
+                      description="Сравнивает, сколько машин реально приходит на ближайшие остановки в час пик (по GPS) с тем, что заявлено в официальном GTFS-расписании. Одинаковые маршруты на соседних остановках не суммируются дважды."
+                      formula="Вес остановки w(d) = 1 − (d / R)^1.5; пеший крюк ×1.25"
+                    />
+                  </span>
                   {paperGap !== null && (
                     <span
                       className={`font-mono-num ${
@@ -247,7 +263,7 @@ export function LocationScorePage({ city, onDataSource }: LocationScorePageProps
                 </div>
                 <div className="mt-2 grid grid-cols-2 gap-2">
                   <div>
-                    <div className="text-[11px] text-slate-400">Факт (дедупл., пик)</div>
+                    <div className="text-[11px] text-slate-400">Факт в час пик</div>
                     <div className="font-mono-num text-base font-bold text-slate-900">
                       {data.effective_actual_veh_per_hour.toFixed(1)}{" "}
                       <span className="text-[11px] font-normal text-slate-500">ТС/ч</span>
@@ -262,8 +278,7 @@ export function LocationScorePage({ city, onDataSource }: LocationScorePageProps
                   </div>
                 </div>
                 <p className="mt-2 text-[11px] leading-snug text-slate-500">
-                  Учтено затухание по расстоянию <span className="font-mono-num">1 − (d/R)^1.5</span>,
-                  дедупликация маршрутов и непрямолинейность ходьбы ×1.25.
+                  Ближние остановки имеют больший вес, маршруты дедуплицированы, учтён реальный пеший путь ×1.25.
                 </p>
               </div>
 
@@ -330,10 +345,10 @@ export function LocationScorePage({ city, onDataSource }: LocationScorePageProps
               <thead className="sticky top-0 bg-slate-50">
                 <tr className="border-b border-slate-200 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
                   <th className="py-2.5 pr-3 pl-4">Остановка</th>
-                  <th className="px-3 py-2.5">Виды</th>
-                  <th className="px-3 py-2.5 text-right">Пешком (×1.25)</th>
-                  <th className="px-3 py-2.5 text-right">Факт / План (пик)</th>
-                  <th className="px-3 py-2.5 text-right">EWT</th>
+                  <th className="px-3 py-2.5">Транспорт</th>
+                  <th className="px-3 py-2.5 text-right">Пешком</th>
+                  <th className="px-3 py-2.5 text-right">Прибытий/ч (факт / план)</th>
+                  <th className="px-3 py-2.5 text-right">Лишн. ожид.</th>
                   <th className="py-2.5 pr-4 pl-3">Маршруты</th>
                 </tr>
               </thead>

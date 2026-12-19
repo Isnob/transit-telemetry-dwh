@@ -130,6 +130,7 @@ services:
       minio-init:
         condition: service_completed_successfully
     environment:
+      MALLOC_ARENA_MAX: "2"
       ICEBERG_REST_URI: http://iceberg-rest:8181
       MINIO_ENDPOINT: http://minio:9000
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
@@ -137,7 +138,9 @@ services:
       MINIO_BUCKET: ${MINIO_BUCKET:-warehouse}
     volumes:
       - ./config/trino/catalog:/etc/trino/catalog
-    mem_limit: 2g
+      - ./config/trino/jvm.config:/etc/trino/jvm.config:ro
+      - ./config/trino/config.properties:/etc/trino/config.properties:ro
+    mem_limit: 3g
 
   spark:
     build:
@@ -219,7 +222,6 @@ services:
     ports:
       - "${WEB_PORT:-8000}:8000"
     environment:
-      DATA_SOURCE: ${DATA_SOURCE:-auto}
       TRINO_HOST: trino
       TRINO_PORT: 8080
       TRINO_USER: ${TRINO_USER:-transit}

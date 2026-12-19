@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, Search, SlidersHorizontal } from "lucide-react";
 import { api } from "../lib/api";
-import { fmtDec, fmtInt, fmtNum } from "../lib/format";
+import { fmtDec, fmtDurationSec, fmtInt, fmtNum } from "../lib/format";
 import type {
   BottleneckClass,
   BottleneckSegment,
@@ -11,6 +11,7 @@ import type {
 } from "../types/api";
 import { BottleneckClassBadge, ModeBadge, RoutePill } from "../components/Badges";
 import { type BottleneckColorMetric, BottlenecksMap } from "../components/BottlenecksMap";
+import { InfoPopover } from "../components/InfoPopover";
 
 interface BottlenecksPageProps {
   city: CityInfo;
@@ -86,21 +87,42 @@ export function BottlenecksPage({
       {/* Compact Stats + Filter Bar */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="rounded-xl border border-slate-200/90 bg-white px-4 py-3">
-          <div className="text-[11px] font-medium text-slate-500 uppercase">Хронические заторы</div>
+          <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-slate-500 uppercase">
+            <span>Хронические заторы</span>
+            <InfoPopover
+              title="Хронические заторы"
+              description="Участки, где транспорт едет медленно почти всегда: медианная скорость ниже 10 км/ч или время проезда минимум в 1.8 раза дольше свободного потока."
+              formula="скорость < 10 км/ч  или  TTI ≥ 1.8×"
+            />
+          </div>
           <div className="font-mono-num mt-1 text-xl font-bold text-red-700">
             {fmtInt(summaryStats.chronic_cnt ?? 0)}
           </div>
-          <div className="text-[11px] text-slate-400">Скорость &lt;10 км/ч или TTI ≥1.8×</div>
+          <div className="text-[11px] text-slate-400">Постоянное замедление на участке</div>
         </div>
         <div className="rounded-xl border border-slate-200/90 bg-white px-4 py-3">
-          <div className="text-[11px] font-medium text-slate-500 uppercase">Нестабильные узлы</div>
+          <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-slate-500 uppercase">
+            <span>Нестабильные участки</span>
+            <InfoPopover
+              title="Нестабильные участки (высокий BTI)"
+              description="Перегоны, где время проезда резко скачет от рейса к рейсу — в 10% худших проездов оно минимум на 45% длиннее обычного, что сбивает интервалы."
+              formula="BTI = (P90 − P50) / P50 ≥ 0.45"
+            />
+          </div>
           <div className="font-mono-num mt-1 text-xl font-bold text-orange-700">
             {fmtInt(summaryStats.erratic_cnt ?? 0)}
           </div>
-          <div className="text-[11px] text-slate-400">Индекс буфера BTI ≥ 0.45</div>
+          <div className="text-[11px] text-slate-400">Непредсказуемые скачки времени</div>
         </div>
         <div className="rounded-xl border border-slate-200/90 bg-white px-4 py-3">
-          <div className="text-[11px] font-medium text-slate-500 uppercase">Средняя медиана / TTI</div>
+          <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-slate-500 uppercase">
+            <span>Скорость и замедление</span>
+            <InfoPopover
+              title="Средняя скорость и коэффициент замедления (TTI)"
+              description="TTI (Travel Time Index) показывает, во сколько раз обычный проезд перегона дольше свободного движения без пробок (15-й перцентиль)."
+              formula="TTI = P50 / P15 (1.0× = без пробок)"
+            />
+          </div>
           <div className="font-mono-num mt-1 text-xl font-bold text-slate-900">
             {fmtNum(summaryStats.avg_median_speed_kmh, 1)}{" "}
             <span className="text-xs font-normal text-slate-500">км/ч · {fmtNum(summaryStats.avg_tti, 2)}×</span>
@@ -108,12 +130,19 @@ export function BottlenecksPage({
           <div className="text-[11px] text-slate-400">По отображаемым перегонам</div>
         </div>
         <div className="rounded-xl border border-slate-200/90 bg-white px-4 py-3">
-          <div className="text-[11px] font-medium text-slate-500 uppercase">Потери подвижного состава</div>
+          <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-slate-500 uppercase">
+            <span>Потери времени в пробках</span>
+            <InfoPopover
+              title="Суммарные потери времени транспорта"
+              description="Сколько лишних часов все автобусы, трамваи и троллейбусы суммарно потеряли на этих перегонах по сравнению со свободным движением."
+              formula="Σ (медиана − P15 своб. потока) × число рейсов"
+            />
+          </div>
           <div className="font-mono-num mt-1 text-xl font-bold text-slate-900">
             {fmtDec(summaryStats.total_vehicle_delay_hours, 1)}{" "}
             <span className="text-xs font-normal text-slate-500">ТС-часов</span>
           </div>
-          <div className="text-[11px] text-slate-400">Σ (медиана − P15 своб. потока)</div>
+          <div className="text-[11px] text-slate-400">Сверх свободного проезда</div>
         </div>
       </div>
 
@@ -127,7 +156,7 @@ export function BottlenecksPage({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Остановка или №..."
-              className="w-44 rounded-lg border border-slate-200 bg-slate-50/70 py-1.5 pr-2.5 pl-8 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-hidden"
+              className="w-36 rounded-lg border border-slate-200 bg-slate-50/70 py-1.5 pr-2 pl-7 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-hidden"
             />
           </div>
 
@@ -167,18 +196,19 @@ export function BottlenecksPage({
           </label>
         </div>
 
-        <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs whitespace-nowrap">
-          <span className="px-2 text-[11px] font-medium text-slate-400">Цвет:</span>
+        <div className="inline-flex items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs whitespace-nowrap">
+          <span className="px-1.5 text-[11px] font-medium text-slate-400">Цвет:</span>
           {[
-            { id: "speed" as BottleneckColorMetric, label: "Скорость" },
-            { id: "tti" as BottleneckColorMetric, label: "TTI" },
-            { id: "bti" as BottleneckColorMetric, label: "BTI" },
+            { id: "speed" as BottleneckColorMetric, label: "Скорость (км/ч)", hint: "Медианная скорость проезда перегона" },
+            { id: "tti" as BottleneckColorMetric, label: "Замедление (TTI)", hint: "Во сколько раз дольше свободного потока (P50 / P15)" },
+            { id: "bti" as BottleneckColorMetric, label: "Нестабильность (BTI)", hint: "Запас времени на непредсказуемые пробки: (P90 − P50) / P50" },
           ].map((m) => (
             <button
               key={m.id}
               type="button"
+              title={m.hint}
               onClick={() => setColorBy(m.id)}
-              className={`rounded-md px-2.5 py-1 font-medium ${
+              className={`rounded-md px-2 py-1 font-medium ${
                 colorBy === m.id ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-white"
               }`}
             >
@@ -255,25 +285,41 @@ export function BottlenecksPage({
               {/* Time & Variability Grid */}
               <div className="grid grid-cols-3 gap-2 text-center">
                 <div className="rounded-lg border border-slate-100 px-2 py-2.5">
-                  <div className="text-[10px] font-medium text-slate-400 uppercase">TTI</div>
+                  <div className="flex items-center justify-center gap-1 text-[10px] font-medium text-slate-500">
+                    <span>Замедление</span>
+                    <InfoPopover
+                      title="Индекс замедления (TTI)"
+                      description="Во сколько раз обычное время проезда (P50) дольше свободного потока (P15). 2.0× означает, что участок едет в 2 раза медленнее нормы."
+                      formula="TTI = P50 / P15"
+                    />
+                  </div>
                   <div className="font-mono-num mt-0.5 text-sm font-bold whitespace-nowrap text-slate-900">
                     {selected.travel_time_index.toFixed(2)}×
                   </div>
-                  <div className="text-[10px] text-slate-400">P50 / P15</div>
+                  <div className="text-[10px] text-slate-400">TTI · P50 / P15</div>
                 </div>
                 <div className="rounded-lg border border-slate-100 px-2 py-2.5">
-                  <div className="text-[10px] font-medium text-slate-400 uppercase">BTI</div>
+                  <div className="flex items-center justify-center gap-1 text-[10px] font-medium text-slate-500">
+                    <span>Разброс</span>
+                    <InfoPopover
+                      title="Индекс нестабильности (BTI)"
+                      description="Какой запас времени сверх обычного нужен, чтобы проехать участок в 90% случаев. Высокий BTI (> 0.45) говорит о внезапных заторах."
+                      formula="BTI = (P90 − P50) / P50"
+                    />
+                  </div>
                   <div className="font-mono-num mt-0.5 text-sm font-bold whitespace-nowrap text-slate-900">
                     {selected.buffer_time_index.toFixed(2)}
                   </div>
-                  <div className="text-[10px] text-slate-400">(P90−P50)/P50</div>
+                  <div className="text-[10px] text-slate-400">BTI · буфер</div>
                 </div>
-                <div className="rounded-lg border border-slate-100 px-2 py-2.5">
-                  <div className="text-[10px] font-medium whitespace-nowrap text-slate-400 uppercase">P50 / P90</div>
-                  <div className="font-mono-num mt-0.5 text-sm font-bold whitespace-nowrap text-slate-900">
-                    {Math.round(selected.median_travel_sec)}/{Math.round(selected.p90_travel_sec)}с
+                <div className="rounded-lg border border-slate-100 px-1.5 py-2.5">
+                  <div className="text-[10px] font-medium whitespace-nowrap text-slate-500">Обычно / пик</div>
+                  <div className="font-mono-num mt-0.5 text-xs font-bold whitespace-nowrap text-slate-900">
+                    {selected.median_travel_sec >= 90 || selected.p90_travel_sec >= 90
+                      ? `${(selected.median_travel_sec / 60).toFixed(1)}/${(selected.p90_travel_sec / 60).toFixed(1)} мин`
+                      : `${Math.round(selected.median_travel_sec)}/${Math.round(selected.p90_travel_sec)} сек`}
                   </div>
-                  <div className="text-[10px] whitespace-nowrap text-red-600">+{Math.round(selected.delay_sec_per_trip)}с потеря</div>
+                  <div className="text-[10px] whitespace-nowrap text-red-600">+{fmtDurationSec(selected.delay_sec_per_trip)}</div>
                 </div>
               </div>
 
@@ -310,12 +356,12 @@ export function BottlenecksPage({
               <tr className="border-b border-slate-200 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
                 <th className="py-2.5 pr-3 pl-4">Маршрут</th>
                 <th className="px-3 py-2.5">Перегон</th>
-                <th className="px-3 py-2.5 text-right">Скорость (мед / пик)</th>
-                <th className="px-3 py-2.5 text-right">TTI</th>
-                <th className="px-3 py-2.5 text-right">BTI</th>
+                <th className="px-3 py-2.5 text-right">Скорость (обычн. / пик)</th>
+                <th className="px-3 py-2.5 text-right">Замедление (TTI)</th>
+                <th className="px-3 py-2.5 text-right">Разброс (BTI)</th>
                 <th className="px-3 py-2.5 text-right">Потеря / рейс</th>
                 <th className="px-3 py-2.5 text-right">Рейсы</th>
-                <th className="py-2.5 pr-4 pl-3">Класс</th>
+                <th className="py-2.5 pr-4 pl-3">Статус</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -352,7 +398,7 @@ export function BottlenecksPage({
                       {b.buffer_time_index.toFixed(2)}
                     </td>
                     <td className="font-mono-num px-3 py-2.5 text-right text-red-700">
-                      +{Math.round(b.delay_sec_per_trip)}с
+                      +{fmtDurationSec(b.delay_sec_per_trip)}
                     </td>
                     <td className="font-mono-num px-3 py-2.5 text-right text-slate-500">
                       {fmtInt(b.trips_cnt)}

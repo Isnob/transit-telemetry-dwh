@@ -39,7 +39,7 @@ flowchart TD
 
     subgraph Serving["Gold DWH и продукт"]
         TR["Trino 468 + dbt-trino (9 витрин dwh.* и SCD2)"]
-        API["FastAPI Analytics API + Dual Repository (Trino / Demo)"]
+        API["FastAPI Analytics API + Trino Repository"]
         UI["React + TypeScript + Leaflet + Recharts SPA (:8000)"]
     end
 
@@ -89,7 +89,8 @@ flowchart TD
   3. `gtfs_static_refresh` (`0 4 * * 1`) — `sync_gtfs_static >> run_dbt_build`.
 - **Serving & Web (`src/api/` + `web/`):**
   - Один легковесный контейнер `transit_web` (`Dockerfile.web`, `mem_limit: 256m`) собирает React/TypeScript SPA на этапе build и раздаёт его вместе с FastAPI `/api/v1/*` на порту `8000`.
-  - Поддерживает параметризованный `TrinoAnalyticsRepository` (с коротким TTL-кэшем) и `DemoAnalyticsRepository` на реальной топологии GTFS СПб и Тампере (`DATA_SOURCE=auto|trino|demo`).
+  - Поддерживает параметризованный `TrinoAnalyticsRepository` (с 30-секундным TTL-кэшем, нормализацией `Decimal -> float` и обработкой HTTP 503 при перезапуске Trino).
+  - Тюнинг Trino 468 под Mac 16 GB RAM вынесен в `config/trino/jvm.config` (`-Xmx1024M`, `MaxDirectMemorySize=256M`, `MaxMetaspaceSize=256M`, `-Xss512k`), `config/trino/config.properties` (`query.max-memory=640MB`, `task.concurrency=4`, `http-server.threads.max=40`) и `MALLOC_ARENA_MAX=2` в `docker-compose.yml`.
 
 ---
 
@@ -98,7 +99,7 @@ flowchart TD
 | Сервисы | Лимит RAM | Назначение |
 |---|---|---|
 | `postgres`, `kafka` (`-Xmx512m`), `collector` (`256m`) | ~1.2 GB | Метаданные Iceberg, брокер Kafka KRaft и сбор `GTFS-RT` |
-| `minio`, `iceberg-rest` (`512m`), `trino` (`2g`), `spark` (`3g`) | ~3.5–5.0 GB | S3-хранилище, REST Catalog, SQL-движок и батчевый Spark |
+| `minio`, `iceberg-rest` (`512m`), `trino` (`3g`, `-Xmx1024M`), `spark` (`3g`) | ~4.0–5.5 GB | S3-хранилище, REST Catalog, SQL-движок и батчевый Spark |
 | `airflow` (`standalone`, `2g`) | ~2.0 GB | Оркестрация DAG-ов и запуск `dbt-trino` |
 | `web` (`FastAPI + React SPA`, `256m`) | ~0.2 GB | Продуктовый веб-интерфейс и REST API `/api/v1/*` |
 

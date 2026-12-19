@@ -51,9 +51,9 @@ headway_daily AS (
         COUNT(DISTINCT route_id) AS observed_routes_cnt,
         COUNT(DISTINCT vehicle_id) AS active_vehicles_cnt,
         ROUND(AVG(CAST(actual_headway_sec AS DOUBLE)) / 60.0, 1) AS avg_actual_headway_min,
-        ROUND(100.0 * AVG(CASE WHEN is_adherent IS NOT NULL THEN CASE WHEN is_adherent THEN 1.0 ELSE 0.0 END END), 1) AS headway_adherence_pct,
-        ROUND(100.0 * AVG(CASE WHEN is_bunched THEN 1.0 ELSE 0.0 END), 1) AS bunching_rate_pct,
-        ROUND(100.0 * AVG(CASE WHEN is_gap THEN 1.0 ELSE 0.0 END), 1) AS gap_rate_pct
+        ROUND(100e0 * AVG(CASE WHEN is_adherent IS NOT NULL THEN CASE WHEN is_adherent THEN 1e0 ELSE 0e0 END END), 1) AS headway_adherence_pct,
+        ROUND(100e0 * AVG(CASE WHEN is_bunched THEN 1e0 ELSE 0e0 END), 1) AS bunching_rate_pct,
+        ROUND(100e0 * AVG(CASE WHEN is_gap THEN 1e0 ELSE 0e0 END), 1) AS gap_rate_pct
     FROM {{ ref('mart_headways') }}
     WHERE NOT is_service_break
     GROUP BY city_id, service_date, day_type, transport_mode
@@ -61,7 +61,7 @@ headway_daily AS (
 trips_daily AS (
     SELECT
         t.city_id,
-        date_format(from_unixtime(t.start_ts) AT TIME ZONE COALESCE(ci.timezone, 'UTC'), '%Y-%m-%d') AS service_date,
+        date_format(at_timezone(from_unixtime(t.start_ts), COALESCE(ci.timezone, 'UTC')), '%Y-%m-%d') AS service_date,
         COALESCE(rc.transport_mode, 'other') AS transport_mode,
         COUNT(*) AS completed_trips_cnt,
         ROUND(
@@ -80,7 +80,7 @@ trips_daily AS (
        AND rc.direction_id = t.direction_id
     GROUP BY
         t.city_id,
-        date_format(from_unixtime(t.start_ts) AT TIME ZONE COALESCE(ci.timezone, 'UTC'), '%Y-%m-%d'),
+        date_format(at_timezone(from_unixtime(t.start_ts), COALESCE(ci.timezone, 'UTC')), '%Y-%m-%d'),
         COALESCE(rc.transport_mode, 'other')
 )
 SELECT

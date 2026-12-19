@@ -6,10 +6,10 @@ from pydantic import BaseModel, Field
 
 
 class DataSourceMeta(BaseModel):
-    mode: str = Field(..., description="live_trino или demo_snapshot")
+    mode: str = Field(..., description="Источник данных: live_trino")
     label: str
-    fallback_reason: str | None = None
-    snapshot_generated_at: str | None = None
+    catalog: str | None = None
+    schema_name: str | None = None
 
 
 class Landmark(BaseModel):
@@ -102,6 +102,7 @@ class DailyTrendPoint(BaseModel):
     bunching_rate_pct: float
     gap_rate_pct: float
     completed_trips_cnt: int
+    valid_headways_cnt: int = 0
     commercial_speed_kmh: float | None = None
 
 
@@ -328,8 +329,10 @@ class PipelineHealthRow(BaseModel):
     timezone: str
     last_ingested_ts: str | None = None
     feed_lag_minutes: float | None = None
+    total_pings_cnt: int = 0
     pings_24h: int
     active_vehicles_1h: int
+    routes_observed_total: int = 0
     routes_with_pings_24h: int
     gtfs_routes_cnt: int
     gtfs_stops_cnt: int

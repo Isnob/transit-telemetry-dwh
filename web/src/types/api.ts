@@ -1,6 +1,6 @@
 export type TransportMode = "bus" | "tram" | "trolley" | "metro" | "rail" | "ferry" | "other";
 export type DayType = "weekday" | "weekend";
-export type ReliabilityGrade = "A" | "B" | "C" | "D" | "F";
+export type ReliabilityGrade = "A" | "B" | "C" | "D" | "F" | "—";
 export type BottleneckClass =
   | "chronic_bottleneck"
   | "erratic_congestion"
@@ -9,10 +9,10 @@ export type BottleneckClass =
 export type RiskTier = "low" | "medium" | "high" | "critical";
 
 export interface DataSourceMeta {
-  mode: "live_trino" | "demo_snapshot" | string;
+  mode: "live_trino" | string;
   label: string;
-  fallback_reason: string | null;
-  snapshot_generated_at: string | null;
+  catalog?: string | null;
+  schema_name?: string | null;
 }
 
 export interface Landmark {
@@ -86,6 +86,7 @@ export interface DailyTrendPoint {
   bunching_rate_pct: number;
   gap_rate_pct: number;
   completed_trips_cnt: number;
+  valid_headways_cnt: number;
   commercial_speed_kmh: number | null;
 }
 
@@ -316,8 +317,10 @@ export interface PipelineHealthRow {
   timezone: string;
   last_ingested_ts: string | null;
   feed_lag_minutes: number | null;
+  total_pings_cnt: number;
   pings_24h: number;
   active_vehicles_1h: number;
+  routes_observed_total: number;
   routes_with_pings_24h: number;
   gtfs_routes_cnt: number;
   gtfs_stops_cnt: number;

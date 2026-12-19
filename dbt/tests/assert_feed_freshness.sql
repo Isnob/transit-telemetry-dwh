@@ -13,7 +13,7 @@ city_status AS (
     SELECT
         c.city_id,
         c.timezone,
-        hour(current_timestamp AT TIME ZONE c.timezone) AS local_hour,
+        hour(at_timezone(current_timestamp, c.timezone)) AS local_hour,
         lp.last_ingested_at,
         ROUND(CAST(date_diff('second', lp.last_ingested_at, current_timestamp) AS DOUBLE) / 60.0, 1) AS lag_minutes
     FROM {{ source('gtfs_static', 'cities') }} AS c

@@ -47,15 +47,15 @@ arrivals_prepared AS (
         oa.prev_vehicle_id,
         oa.arrival_ts,
         oa.prev_arrival_ts,
-        from_unixtime(oa.arrival_ts) AT TIME ZONE oa.timezone AS arrival_local,
-        date_format(from_unixtime(oa.arrival_ts) AT TIME ZONE oa.timezone, '%Y-%m-%d') AS service_date,
-        date_format(from_unixtime(oa.prev_arrival_ts) AT TIME ZONE oa.timezone, '%Y-%m-%d') AS prev_service_date,
-        date_format(from_unixtime(oa.arrival_ts) AT TIME ZONE oa.timezone, '%Y%m%d') AS arr_date,
-        hour(from_unixtime(oa.arrival_ts) AT TIME ZONE oa.timezone) AS local_hour,
-        hour(from_unixtime(oa.arrival_ts) AT TIME ZONE oa.timezone) * 3600
-            + minute(from_unixtime(oa.arrival_ts) AT TIME ZONE oa.timezone) * 60
-            + second(from_unixtime(oa.arrival_ts) AT TIME ZONE oa.timezone) AS arr_sec_of_day,
-        day_of_week(from_unixtime(oa.arrival_ts) AT TIME ZONE oa.timezone) AS arr_dow
+        at_timezone(from_unixtime(oa.arrival_ts), oa.timezone) AS arrival_local,
+        date_format(at_timezone(from_unixtime(oa.arrival_ts), oa.timezone), '%Y-%m-%d') AS service_date,
+        date_format(at_timezone(from_unixtime(oa.prev_arrival_ts), oa.timezone), '%Y-%m-%d') AS prev_service_date,
+        date_format(at_timezone(from_unixtime(oa.arrival_ts), oa.timezone), '%Y%m%d') AS arr_date,
+        hour(at_timezone(from_unixtime(oa.arrival_ts), oa.timezone)) AS local_hour,
+        hour(at_timezone(from_unixtime(oa.arrival_ts), oa.timezone)) * 3600
+            + minute(at_timezone(from_unixtime(oa.arrival_ts), oa.timezone)) * 60
+            + second(at_timezone(from_unixtime(oa.arrival_ts), oa.timezone)) AS arr_sec_of_day,
+        day_of_week(at_timezone(from_unixtime(oa.arrival_ts), oa.timezone)) AS arr_dow
     FROM ordered_arrivals oa
     LEFT JOIN {{ ref('route_catalog') }} rc
         ON rc.city_id = oa.city_id

@@ -61,12 +61,12 @@ SELECT
     CASE
         WHEN LOWER(COALESCE(r.transport_type, '')) IN ('bus', 'tram', 'trolley', 'metro', 'rail', 'ferry')
             THEN LOWER(r.transport_type)
-        WHEN r.route_type = 0 THEN 'tram'
-        WHEN r.route_type = 1 THEN 'metro'
-        WHEN r.route_type = 2 THEN 'rail'
-        WHEN r.route_type = 3 THEN 'bus'
-        WHEN r.route_type = 4 THEN 'ferry'
-        WHEN r.route_type = 11 THEN 'trolley'
+        WHEN r.route_type = 0 OR TRIM(COALESCE(r.transport_type, '')) = '0' THEN 'tram'
+        WHEN r.route_type = 1 OR TRIM(COALESCE(r.transport_type, '')) = '1' THEN 'metro'
+        WHEN r.route_type = 2 OR TRIM(COALESCE(r.transport_type, '')) = '2' THEN 'rail'
+        WHEN r.route_type = 3 OR TRIM(COALESCE(r.transport_type, '')) = '3' THEN 'bus'
+        WHEN r.route_type = 4 OR TRIM(COALESCE(r.transport_type, '')) = '4' THEN 'ferry'
+        WHEN r.route_type = 11 OR TRIM(COALESCE(r.transport_type, '')) = '11' THEN 'trolley'
         ELSE 'other'
     END AS transport_mode,
     COALESCE(ro.operator_name, NULLIF(TRIM(ag.agency_name), ''), 'Municipal Transit') AS operator_name,

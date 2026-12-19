@@ -9,4 +9,4 @@ transit_pulse:
       user: "{{ env_var('TRINO_USER', 'transit') }}"
       catalog: "{{ env_var('TRINO_CATALOG', 'iceberg') }}"
       schema: "{{ env_var('TRINO_SCHEMA', 'dwh') }}"
-      threads: 4
+      threads: 2

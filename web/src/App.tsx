@@ -19,31 +19,31 @@ import { CarriersHealthPage } from "./pages/CarriersHealthPage";
 const SECTION_META: Record<NavSection, { title: string; subtitle: string; showModeFilter: boolean; showDayFilter: boolean }> = {
   overview: {
     title: "Обзор транспортной сети",
-    subtitle: "Оперативный пульс надёжности, избыточное ожидание пассажиров (EWT) и тренды регулярности",
+    subtitle: "Надёжность интервалов, лишнее время ожидания пассажиров и динамика по часам и дням",
     showModeFilter: true,
     showDayFilter: true,
   },
   routes: {
     title: "Паспорта и надёжность маршрутов",
-    subtitle: "Сравнительный рейтинг, 1D-профиль накопления пачек и реальная геометрия трасс",
+    subtitle: "Сравнительный рейтинг маршрутов, реальные трассы на карте и деградация графика от старта к финишу",
     showModeFilter: true,
     showDayFilter: false,
   },
   bottlenecks: {
     title: "Узкие перегоны и заторы",
-    subtitle: "Геопространственная диагностика скоростей, индекса затора (TTI) и нестабильности (BTI)",
+    subtitle: "Карта медленных участков: фактическая скорость, замедление в пробках и непредсказуемость времени проезда",
     showModeFilter: true,
     showDayFilter: false,
   },
   location: {
     title: "Оценка транспортной доступности",
-    subtitle: "Пространственный скоринг /location-score с дедупликацией маршрутов и анализом «бумажного» расписания",
+    subtitle: "Анализ любой точки на карте: реальный подвоз vs расписание, пешее время и API для интеграций",
     showModeFilter: false,
     showDayFilter: false,
   },
   carriers: {
     title: "Перевозчики (SLA) и здоровье DWH",
-    subtitle: "Аудит брутто-контрактов, свежесть Lakehouse-потоков и методология расчётов",
+    subtitle: "Выполнение нормативов регулярности перевозчиками, свежесть телеметрии и методика расчётов",
     showModeFilter: true,
     showDayFilter: false,
   },
@@ -224,8 +224,15 @@ export function App() {
         <main className="mx-auto max-w-[1440px] px-4 py-5 sm:px-6">
           {bootError ? (
             <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-800">
-              <div className="font-semibold">Не удалось подключиться к TransitPulse API</div>
+              <div className="font-semibold">Не удалось подключиться к живому Trino DWH</div>
               <p className="mt-1 text-xs">{bootError}</p>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="mt-3 rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-800"
+              >
+                Повторить подключение
+              </button>
             </div>
           ) : !activeCity ? (
             <div className="h-64 animate-pulse rounded-xl border border-slate-200 bg-white" />

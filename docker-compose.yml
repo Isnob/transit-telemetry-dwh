@@ -21,13 +21,11 @@ services:
     build: .
     container_name: transit_collector
     restart: unless-stopped
-    command: ["python", "-u", "-m", "src.ingestion.produce_vehicles"]
+    command: ["python", "-u", "-m", "src.produce_vehicles"]
     depends_on:
       kafka:
         condition: service_healthy
     environment:
-      SPARK_MASTER: local[2]
-      SPARK_DRIVER_MEMORY: 1g
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       KAFKA_TOPIC_POSITIONS: ${KAFKA_TOPIC_POSITIONS:-transit.gtfs_rt.vehicle_positions}
       KAFKA_TOPIC_DLQ: ${KAFKA_TOPIC_DLQ:-transit.gtfs_rt.dlq}
@@ -190,7 +188,6 @@ services:
     group_add:
       - "${DOCKER_GID:-991}"
     environment:
-      PYTHONPATH: /opt/airflow/app
       AIRFLOW__CORE__LOAD_EXAMPLES: "False"
       AIRFLOW__WEBSERVER__WORKERS: "2"
       _AIRFLOW_DB_MIGRATE: "true"
@@ -205,7 +202,6 @@ services:
       TRINO_SCHEMA: ${TRINO_SCHEMA:-dwh}
     volumes:
       - ./dags:/opt/airflow/dags
-      - ./src:/opt/airflow/app/src:ro
       - ./dbt:/opt/airflow/app/dbt
       - /var/run/docker.sock:/var/run/docker.sock
       - airflow_logs:/opt/airflow/logs

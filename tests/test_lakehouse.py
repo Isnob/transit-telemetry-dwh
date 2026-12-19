@@ -1,12 +1,12 @@
 import pytest
 
-from src.processing.detect_trips import make_trip_id
+from src.detect_trips import make_trip_id
 
 
 class TestLakehouseGeometry:
     def test_haversine_and_linestring_length(self):
         pytest.importorskip("shapely")
-        from src.lakehouse.geometry import haversine_m, linestring_length_m
+        from src.utils import haversine_m, linestring_length_m
 
         coords = [(30.3000, 59.9300), (30.3100, 59.9300)]
         single = haversine_m(30.3000, 59.9300, 30.3100, 59.9300)
@@ -16,7 +16,7 @@ class TestLakehouseGeometry:
 
     def test_build_and_wkt_roundtrip(self):
         pytest.importorskip("shapely")
-        from src.lakehouse.geometry import build_track_line, line_from_wkt
+        from src.utils import build_track_line, line_from_wkt
 
         line = build_track_line([(30.30, 59.93), (30.32, 59.93)])
         parsed = line_from_wkt(line.wkt)
@@ -24,7 +24,7 @@ class TestLakehouseGeometry:
 
     def test_project_point_within_and_outside_corridor(self):
         pytest.importorskip("shapely")
-        from src.lakehouse.geometry import build_track_line, project_point
+        from src.utils import build_track_line, project_point
 
         line = build_track_line([(30.30, 59.93), (30.32, 59.93)])
         assert project_point(line, 30.30, 59.93) == pytest.approx(0.0)

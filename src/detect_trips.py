@@ -10,8 +10,8 @@ from statistics import median
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
-from src.config import get_lakehouse_config
-from src.processing.time_utils import utc_dt
+from src.config import env
+from src.utils import MAX_DIST_DEG, MAX_JUMP_POS, MAX_JUMP_SEC, utc_dt
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -26,9 +26,6 @@ MAX_SILENCE_SEC = 20 * 60   # Пауза > 20 мин (глушилка/парк)
 MIN_TRIP_FLOOR_SEC = 3 * 60 # Минимальная длительность даже для коротких маршрутов
 MAX_AVG_SPEED_MS = 18.0     # ~65 км/ч — потолок средней скорости по всему рейсу
 MIN_TRIP_POINTS = 10        # Минимум точек в реальном рейсе
-MAX_JUMP_POS = 0.15         # Скачок > 15% маршрута — вероятный телепорт GPS
-MAX_JUMP_SEC = 120          # Окно (2 мин), в котором скачок считается телепортом
-MAX_DIST_DEG = 0.0015       # ~85-165 м от линии трека
 
 
 @dataclass(frozen=True)
@@ -46,11 +43,6 @@ class Trip:
     def duration_sec(self) -> int:
         """Длительность рейса в секундах."""
         return self.end_ts - self.start_ts
-
-    @property
-    def duration_min(self) -> float:
-        """Длительность рейса в минутах."""
-        return self.duration_sec / 60
 
     @property
     def trip_id(self) -> int:
@@ -118,7 +110,7 @@ class DirectionTracker:
 
 def ensure_trips_table(spark: SparkSession, catalog: str) -> str:
     """Создаёт таблицу фактов fct_trips в Iceberg, если её ещё нет."""
-    from src.lakehouse.spark_session import ensure_namespaces
+    from src.utils import ensure_namespaces
 
     ensure_namespaces(spark, catalog)
     trips_table = f"{catalog}.facts.fct_trips"
@@ -147,7 +139,7 @@ def _detect_trips_pandas(pdf: pd.DataFrame) -> pd.DataFrame:
     """Выделяет рейсы одного ТС на маршруте внутри Spark-воркера через Apache Arrow."""
     import pandas as pd
 
-    from src.lakehouse.geometry import line_from_wkt, project_point
+    from src.utils import line_from_wkt, project_point
 
     columns = [
         "id",
@@ -232,7 +224,7 @@ def run_detect_trips(
         StructType,
     )
 
-    target_catalog = catalog or get_lakehouse_config().iceberg_catalog
+    target_catalog = catalog or env("ICEBERG_CATALOG")
     trips_table = ensure_trips_table(spark, target_catalog)
     silver_table = f"{target_catalog}.silver.vehicle_positions"
     tracks_table = f"{target_catalog}.silver.route_tracks"
@@ -301,7 +293,7 @@ def run_detect_trips(
                 WHEN NOT MATCHED THEN INSERT *
                 """
             )
-        return int(found_cnt)
+        return found_cnt
     finally:
         detected_df.unpersist()
 
@@ -326,11 +318,11 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     """Запускает распределённый поиск рейсов и сохраняет в facts.fct_trips."""
-    from src.lakehouse.spark_session import create_spark_session
+    from src.utils import create_spark_session
 
     args = parse_args()
     since_ts = int(time.time() - args.since_hours * 3600) if args.since_hours else None
-    catalog = get_lakehouse_config().iceberg_catalog
+    catalog = env("ICEBERG_CATALOG")
 
     spark = create_spark_session("TransitPulseDetectTrips")
     try:

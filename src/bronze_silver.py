@@ -7,8 +7,8 @@ from pyspark.sql import DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
 from pyspark.sql.types import DoubleType, LongType, StringType, StructField, StructType
 
-from src.config import BASE_DIR, get_kafka_consumer_config, get_lakehouse_config
-from src.lakehouse.spark_session import create_spark_session, ensure_namespaces
+from src.config import BASE_DIR, env
+from src.utils import create_spark_session, ensure_namespaces
 
 KAFKA_PAYLOAD_SCHEMA = StructType(
     [
@@ -117,18 +117,19 @@ def run_kafka_to_bronze(
     spark: SparkSession | None = None,
 ) -> None:
     """Инкрементально читает Kafka (availableNow=True) и дописывает сырые события в Bronze."""
-    lakehouse_cfg = get_lakehouse_config()
-    kafka_cfg = get_kafka_consumer_config()
+    catalog = env("ICEBERG_CATALOG")
+    bootstrap_servers = env("KAFKA_BOOTSTRAP_SERVERS")
+    topic_positions = env("KAFKA_TOPIC_POSITIONS")
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
     own_spark = spark is None
     active_spark = spark or create_spark_session("TransitPulseKafkaToBronze")
     try:
-        bronze_table, _ = ensure_bronze_silver_tables(active_spark, lakehouse_cfg.iceberg_catalog)
+        bronze_table, _ = ensure_bronze_silver_tables(active_spark, catalog)
         kafka_stream = (
             active_spark.readStream.format("kafka")
-            .option("kafka.bootstrap.servers", kafka_cfg.bootstrap_servers)
-            .option("subscribe", kafka_cfg.topic_positions)
+            .option("kafka.bootstrap.servers", bootstrap_servers)
+            .option("subscribe", topic_positions)
             .option("startingOffsets", "earliest")
             .option("failOnDataLoss", "false")
             .load()
@@ -152,13 +153,13 @@ def run_bronze_to_silver(
     spark: SparkSession | None = None,
 ) -> None:
     """Инкрементально читает новые снимки из Iceberg Bronze и сливает в Iceberg Silver (без Kafka)."""
-    lakehouse_cfg = get_lakehouse_config()
+    catalog = env("ICEBERG_CATALOG")
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
     own_spark = spark is None
     active_spark = spark or create_spark_session("TransitPulseBronzeToSilver")
     try:
-        bronze_table, silver_table = ensure_bronze_silver_tables(active_spark, lakehouse_cfg.iceberg_catalog)
+        bronze_table, silver_table = ensure_bronze_silver_tables(active_spark, catalog)
         bronze_stream = (
             active_spark.readStream.format("iceberg")
             .option("streaming-skip-overwrite-snapshots", "true")

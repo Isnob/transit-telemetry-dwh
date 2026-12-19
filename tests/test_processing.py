@@ -1,10 +1,10 @@
-from src.processing.detect_arrivals import (
+from src.detect_arrivals import (
     RouteStop,
     StopArrival,
     TripRow,
     interpolate_arrivals,
 )
-from src.processing.detect_trips import DirectionTracker, min_trip_sec_for_length
+from src.detect_trips import DirectionTracker, min_trip_sec_for_length
 
 
 def _make_trip() -> TripRow:
@@ -14,8 +14,6 @@ def _make_trip() -> TripRow:
         route_id="1699",
         vehicle_id="v1",
         direction_id=0,
-        start_ts=1000,
-        end_ts=2000,
     )
 
 

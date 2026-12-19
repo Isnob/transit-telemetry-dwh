@@ -11,14 +11,15 @@ from pyspark.sql.types import (
     StructType,
 )
 
-from src.config import get_lakehouse_config
-from src.lakehouse.geometry import (
+from src.config import env
+from src.utils import (
     build_track_line,
+    create_spark_session,
+    ensure_namespaces,
     line_from_wkt,
     linestring_length_m,
     project_point,
 )
-from src.lakehouse.spark_session import create_spark_session, ensure_namespaces
 
 SHAPE_GEOM_SCHEMA = StructType(
     [
@@ -41,18 +42,11 @@ ROUTE_STOPS_SCHEMA = StructType(
 )
 
 
-def _table_names(catalog: str) -> tuple[str, str]:
-    """Возвращает имена таблиц silver.route_tracks и silver.route_stops."""
-    return (
-        f"{catalog}.silver.route_tracks",
-        f"{catalog}.silver.route_stops",
-    )
-
-
 def ensure_route_geometry_tables(spark: SparkSession, catalog: str) -> tuple[str, str]:
     """Создаёт Iceberg-таблицы silver.route_tracks и silver.route_stops, если их ещё нет."""
     ensure_namespaces(spark, catalog)
-    tracks_table, stops_table = _table_names(catalog)
+    tracks_table = f"{catalog}.silver.route_tracks"
+    stops_table = f"{catalog}.silver.route_stops"
     spark.sql(
         f"""
         CREATE TABLE IF NOT EXISTS {tracks_table} (
@@ -105,7 +99,7 @@ def _build_shape_geometry_pandas(pdf: pd.DataFrame) -> pd.DataFrame:
 
     line = build_track_line(coords)
     return pd.DataFrame(
-        [{"city_id": city_id, "shape_id": shape_id, "wkt": line.wkt, "length_m": float(length_m)}]
+        [{"city_id": city_id, "shape_id": shape_id, "wkt": line.wkt, "length_m": length_m}]
     )
 
 
@@ -149,7 +143,7 @@ def rebuild_route_geometry(
     catalog: str | None = None,
 ) -> None:
     """Распределённо пересчитывает треки и 1D-позиции остановок [0.0..1.0] в Iceberg Silver."""
-    target_catalog = catalog or get_lakehouse_config().iceberg_catalog
+    target_catalog = catalog or env("ICEBERG_CATALOG")
     tracks_table, stops_table = ensure_route_geometry_tables(spark, target_catalog)
 
     trips_df = spark.table(f"{target_catalog}.gtfs_static.trips").filter(

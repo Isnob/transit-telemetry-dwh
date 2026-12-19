@@ -15,9 +15,9 @@ from pyspark.sql.types import (
     StructType,
 )
 
-from src.config import BASE_DIR, CityConfig, get_lakehouse_config, load_cities
-from src.lakehouse.route_geometry import rebuild_route_geometry
-from src.lakehouse.spark_session import create_spark_session, ensure_namespaces
+from src.config import BASE_DIR, env, load_cities
+from src.route_geometry import rebuild_route_geometry
+from src.utils import create_spark_session, ensure_namespaces
 
 GTFS_TABLES: list[tuple[str, str, StructType]] = [
     (
@@ -159,20 +159,19 @@ SPARK_SQL_TYPE_MAP = {
 }
 
 
-def download_gtfs(city: CityConfig) -> Path:
+def download_gtfs(city: dict) -> Path:
     """Скачивает ZIP-архив GTFS Static города и распаковывает CSV-файлы."""
-    if city.gtfs_static_url is None:
-        raise ValueError(f"City {city.city_id} has no gtfs_static_url configured")
+    if city["gtfs_static_url"] is None:
+        raise ValueError(f"City {city['city_id']} has no gtfs_static_url configured")
 
-    zip_path = BASE_DIR / "data" / f"gtfs_{city.city_id}.zip"
-    gtfs_dir = BASE_DIR / "data" / f"gtfs_{city.city_id}"
+    zip_path = BASE_DIR / "data" / f"gtfs_{city['city_id']}.zip"
+    gtfs_dir = BASE_DIR / "data" / f"gtfs_{city['city_id']}"
     gtfs_dir.mkdir(parents=True, exist_ok=True)
-    zip_path.parent.mkdir(parents=True, exist_ok=True)
 
     verify: ssl.SSLContext | bool = (
-        ssl.create_default_context(cafile=str(city.ca_file)) if city.ca_file is not None else True
+        ssl.create_default_context(cafile=str(city["ca_file"])) if city["ca_file"] is not None else True
     )
-    with httpx.stream("GET", city.gtfs_static_url, timeout=120, follow_redirects=True, verify=verify) as response:
+    with httpx.stream("GET", city["gtfs_static_url"], timeout=120, follow_redirects=True, verify=verify) as response:
         response.raise_for_status()
         with zip_path.open("wb") as f:
             for chunk in response.iter_bytes():
@@ -184,7 +183,7 @@ def download_gtfs(city: CityConfig) -> Path:
     for txt_path in gtfs_dir.glob("*.txt"):
         txt_path.rename(txt_path.with_suffix(".csv"))
 
-    print(f"[{city.city_id}] Downloaded and extracted GTFS static files to {gtfs_dir}")
+    print(f"[{city['city_id']}] Downloaded and extracted GTFS static files to {gtfs_dir}")
     return gtfs_dir
 
 
@@ -233,7 +232,7 @@ def _load_csv_to_iceberg(
 
     raw_df = spark.read.option("header", "true").option("encoding", "UTF-8").csv(str(csv_path))
     existing_cols = set(raw_df.columns)
-    projected_cols = [F.lit(city_id).cast(StringType()).alias("city_id")]
+    projected_cols = [F.lit(city_id).alias("city_id")]
     for field in schema.fields:
         if field.name in existing_cols:
             col_expr = F.nullif(F.trim(F.col(field.name)), F.lit("")).cast(field.dataType)
@@ -245,15 +244,15 @@ def _load_csv_to_iceberg(
     print(f"[{city_id}] Loaded {table_name} into Iceberg from {csv_path.name}")
 
 
-def load_gtfs(city: CityConfig, gtfs_dir: Path, spark: SparkSession | None = None) -> None:
+def load_gtfs(city: dict, gtfs_dir: Path, spark: SparkSession | None = None) -> None:
     """Загружает GTFS Static одного города в Iceberg и пересчитывает геометрию треков/остановок."""
-    catalog = get_lakehouse_config().iceberg_catalog
+    catalog = env("ICEBERG_CATALOG")
     own_spark = spark is None
     active_spark = spark or create_spark_session("TransitPulseGTFSStatic")
     try:
         cities_table = _ensure_gtfs_tables(active_spark, catalog)
         city_df = active_spark.createDataFrame(
-            [(city.city_id, city.timezone)],
+            [(city["city_id"], city["timezone"])],
             schema="city_id STRING, timezone STRING",
         )
         city_df.createOrReplaceTempView("city_upsert")
@@ -268,9 +267,9 @@ def load_gtfs(city: CityConfig, gtfs_dir: Path, spark: SparkSession | None = Non
         )
 
         for table_name, filename, schema in GTFS_TABLES:
-            _load_csv_to_iceberg(active_spark, catalog, city.city_id, table_name, schema, gtfs_dir / filename)
+            _load_csv_to_iceberg(active_spark, catalog, city["city_id"], table_name, schema, gtfs_dir / filename)
 
-        rebuild_route_geometry(active_spark, city_id=city.city_id, catalog=catalog)
+        rebuild_route_geometry(active_spark, city_id=city["city_id"], catalog=catalog)
     finally:
         if own_spark:
             active_spark.stop()
@@ -281,7 +280,7 @@ def main() -> None:
     city_dirs = [
         (city, download_gtfs(city))
         for city in load_cities().values()
-        if city.gtfs_static_url
+        if city["gtfs_static_url"]
     ]
     if not city_dirs:
         return

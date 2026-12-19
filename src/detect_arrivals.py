@@ -3,23 +3,14 @@ from __future__ import annotations
 import argparse
 import json
 from dataclasses import dataclass
-from datetime import datetime
 from typing import TYPE_CHECKING
-from zoneinfo import ZoneInfo
 
-from src.config import get_lakehouse_config
-from src.processing.time_utils import utc_dt
+from src.config import env
+from src.utils import MAX_DIST_DEG, MAX_JUMP_POS, MAX_JUMP_SEC, utc_dt
 
 if TYPE_CHECKING:
     import pandas as pd
     from pyspark.sql import SparkSession
-
-MSK_TZ = ZoneInfo("Europe/Moscow")
-
-MAX_DIST_DEG = 0.0015  # ~85-165 м от линии трека
-MAX_JUMP_POS = 0.15    # Скачок > 15% маршрута — вероятный телепорт GPS
-MAX_JUMP_SEC = 120     # Окно (2 мин), в котором скачок считается телепортом
-
 
 @dataclass(frozen=True)
 class TripRow:
@@ -30,8 +21,6 @@ class TripRow:
     route_id: str
     vehicle_id: str
     direction_id: int
-    start_ts: int
-    end_ts: int
 
 
 @dataclass(frozen=True)
@@ -103,7 +92,7 @@ def interpolate_arrivals(
 
 def ensure_arrivals_table(spark: SparkSession, catalog: str) -> str:
     """Создаёт таблицу фактов fct_stop_arrivals в Iceberg, если её ещё нет."""
-    from src.lakehouse.spark_session import ensure_namespaces
+    from src.utils import ensure_namespaces
 
     ensure_namespaces(spark, catalog)
     arrivals_table = f"{catalog}.facts.fct_stop_arrivals"
@@ -131,7 +120,7 @@ def _detect_arrivals_pandas(pdf: pd.DataFrame) -> pd.DataFrame:
     """Интерполирует прибытия для всех необработанных рейсов одного направления за день."""
     import pandas as pd
 
-    from src.lakehouse.geometry import line_from_wkt, project_point
+    from src.utils import line_from_wkt, project_point
 
     columns = [
         "city_id",
@@ -162,8 +151,6 @@ def _detect_arrivals_pandas(pdf: pd.DataFrame) -> pd.DataFrame:
             route_id=route_id,
             vehicle_id=str(ordered["vehicle_id"].iloc[0]),
             direction_id=direction_id,
-            start_ts=int(ordered["start_ts"].iloc[0]),
-            end_ts=int(ordered["end_ts"].iloc[0]),
         )
         projected_pings: list[tuple[int, float]] = []
         for ts, lon, lat in zip(
@@ -209,7 +196,7 @@ def run_detect_arrivals(
         StructType,
     )
 
-    target_catalog = catalog or get_lakehouse_config().iceberg_catalog
+    target_catalog = catalog or env("ICEBERG_CATALOG")
     arrivals_table = ensure_arrivals_table(spark, target_catalog)
     trips_table = f"{target_catalog}.facts.fct_trips"
     silver_table = f"{target_catalog}.silver.vehicle_positions"
@@ -336,16 +323,11 @@ def run_detect_arrivals(
                     WHEN NOT MATCHED THEN INSERT *
                     """
                 )
-            return int(saved_cnt)
+            return saved_cnt
         finally:
             arrivals_df.unpersist()
     finally:
         pending_trips_df.unpersist()
-
-
-def format_time(ts: int) -> str:
-    """Переводит Unix-время в строку ЧЧ:ММ:СС по Москве."""
-    return datetime.fromtimestamp(ts, tz=MSK_TZ).strftime("%H:%M:%S")
 
 
 def parse_args() -> argparse.Namespace:
@@ -357,10 +339,10 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     """Рассчитывает и сохраняет прибытия на остановки для необработанных рейсов."""
-    from src.lakehouse.spark_session import create_spark_session
+    from src.utils import create_spark_session
 
     args = parse_args()
-    catalog = get_lakehouse_config().iceberg_catalog
+    catalog = env("ICEBERG_CATALOG")
     spark = create_spark_session("TransitPulseDetectArrivals")
     try:
         arrivals_cnt = run_detect_arrivals(spark, route_id=args.route, catalog=catalog)

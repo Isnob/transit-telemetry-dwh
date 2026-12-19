@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from _runner import run_dbt, run_in_spark
 from airflow.decorators import dag, task
-
-from src.lakehouse.airflow_runner import run_dbt, run_in_spark
 
 DEFAULT_LOOKBACK_HOURS = 3.0
 
@@ -26,11 +25,11 @@ DEFAULT_LOOKBACK_HOURS = 3.0
 def transit_processing_dag() -> None:
     @task
     def detect_trips(since_hours: float = DEFAULT_LOOKBACK_HOURS) -> None:
-        run_in_spark("src.processing.detect_trips", "--since-hours", str(since_hours))
+        run_in_spark("src.detect_trips", "--since-hours", str(since_hours))
 
     @task
     def detect_arrivals() -> None:
-        run_in_spark("src.processing.detect_arrivals")
+        run_in_spark("src.detect_arrivals")
 
     @task
     def build_dbt_marts() -> None:

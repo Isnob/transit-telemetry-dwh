@@ -65,9 +65,9 @@ SELECT
     seg.to_stop_id,
     s_to.stop_name AS to_stop_name,
     COUNT(*) AS trips_cnt,
-    ROUND(AVG(CAST(seg.dist_m AS DOUBLE))) AS dist_m,
+    ROUND(AVG(seg.dist_m)) AS dist_m,
     ROUND(approx_percentile(CAST(seg.travel_sec AS DOUBLE), 0.5)) AS median_travel_sec,
-    ROUND(approx_percentile((CAST(seg.dist_m AS DOUBLE) / seg.travel_sec) * 3.6, 0.5), 1) AS median_speed_kmh
+    ROUND(approx_percentile((seg.dist_m / seg.travel_sec) * 3.6, 0.5), 1) AS median_speed_kmh
 FROM segments seg
 JOIN {{ source('gtfs_static', 'stops') }} s_from
     ON s_from.city_id = seg.city_id

@@ -2,7 +2,7 @@ version: 2
 
 sources:
   - name: gtfs_static
-    description: "Справочники GTFS Static в Iceberg (загружаются через src/ingestion/gtfs_static.py)"
+    description: "Справочники GTFS Static в Iceberg (загружаются через src/gtfs_static.py)"
     schema: gtfs_static
     tables:
       - name: cities
@@ -59,7 +59,7 @@ sources:
         description: "Проекции остановок на 1D-линейку маршрута (0.0..1.0)"
 
   - name: transit_facts
-    description: "Фактические таблицы рейсов и прибытий в Iceberg (заполняются src/processing/)"
+    description: "Фактические таблицы рейсов и прибытий в Iceberg (заполняются src/)"
     schema: facts
     tables:
       - name: fct_trips

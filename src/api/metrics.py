@@ -127,34 +127,32 @@ def diagnose_bottleneck(
     peak_speed_kmh: float | None,
     offpeak_speed_kmh: float | None,
 ) -> str:
-    """Формирует предметный инженерный диагноз для транспортного аналитика."""
-    peak_drop = (
-        round(offpeak_speed_kmh - peak_speed_kmh, 1)
-        if peak_speed_kmh is not None and offpeak_speed_kmh is not None
-        else 0.0
-    )
-    if bottleneck_class == "chronic_bottleneck" and bti < 0.35:
-        return (
-            f"Хронический предсказуемый затор ({median_speed_kmh:.1f} км/ч, TTI {tti:.2f}x, низкий BTI {bti:.2f}). "
-            "Сильный кандидат на выделенную полосу или приоритет на светофоре (TSP)."
-        )
+    """Формирует фактическое пояснение пороговых правил классификации перегона (без догадок о причинах)."""
+    peak_note = ""
+    if peak_speed_kmh is not None and offpeak_speed_kmh is not None:
+        drop = round(offpeak_speed_kmh - peak_speed_kmh, 1)
+        if drop > 0:
+            peak_note = f" Просадка в час пик: −{drop:.1f} км/ч относительно внепика."
+
     if bottleneck_class == "chronic_bottleneck":
         return (
-            f"Критический нестабильный узел ({median_speed_kmh:.1f} км/ч, TTI {tti:.2f}x, BTI {bti:.2f}). "
-            "Генерирует каскадные «паровозики» ниже по маршруту — требуется комплексная развязка и буфер в расписании."
+            f"Правило: медиана < 10 км/ч или TTI ≥ 1.8× "
+            f"(факт: {median_speed_kmh:.1f} км/ч, TTI {tti:.2f}×, BTI {bti:.2f}).{peak_note}"
         )
     if bottleneck_class == "erratic_congestion":
         return (
-            f"Непредсказуемые всплески задержек (BTI {bti:.2f} — P90 сильно выше медианы). "
-            "Типично для перекрёстков с конфликтом поворотов, парковкой на полосе или ж/д/мостовых переездов."
+            f"Правило: BTI ≥ 0.45 — высокий разброс между медианой и P90 "
+            f"(факт: BTI {bti:.2f}, TTI {tti:.2f}×, {median_speed_kmh:.1f} км/ч).{peak_note}"
         )
     if bottleneck_class == "moderate_slowdown":
-        extra = f" В часы пик скорость проседает ещё на {peak_drop:.1f} км/ч." if peak_drop >= 2.0 else ""
         return (
-            f"Умеренное замедление (TTI {tti:.2f}x, медиана {median_speed_kmh:.1f} км/ч).{extra} "
-            "Рекомендуется точечная настройка фаз светофора и контроль посадки."
+            f"Правило: медиана 10–15 км/ч или TTI 1.35–1.8× "
+            f"(факт: {median_speed_kmh:.1f} км/ч, TTI {tti:.2f}×, BTI {bti:.2f}).{peak_note}"
         )
-    return f"Свободное движение ({median_speed_kmh:.1f} км/ч, TTI {tti:.2f}x). Существенных задержек не выявлено."
+    return (
+        f"Правило: медиана ≥ 15 км/ч, TTI < 1.35× и BTI < 0.45 "
+        f"(факт: {median_speed_kmh:.1f} км/ч, TTI {tti:.2f}×, BTI {bti:.2f})."
+    )
 
 
 def compute_sla_risk_tier(regularity_pct: float, target_pct: float = 85.0) -> str:

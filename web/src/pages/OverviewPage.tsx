@@ -334,11 +334,11 @@ export function OverviewPage({
         </div>
 
         {/* Mode Comparison Matrix */}
-        <div className="flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+        <div className="rounded-xl border border-slate-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
           <div>
             <h2 className="text-sm font-semibold text-slate-900">Срез по видам транспорта</h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Обособленные рельсовые линии vs смешанный уличный поток
+              Сравнение индекса надёжности, EWT, скорости и доли пачек
             </p>
 
             <div className="mt-4 space-y-3">
@@ -389,12 +389,6 @@ export function OverviewPage({
                 );
               })}
             </div>
-          </div>
-
-          <div className="mt-4 rounded-lg border border-blue-100 bg-blue-50/60 px-3 py-2 text-[11px] leading-relaxed text-blue-900">
-            <span className="font-semibold">Аналитический вывод:</span> рельсовый транспорт на
-            обособленном полотне стабильно показывает меньший EWT и меньше «паровозиков» за счёт
-            изоляции от пробок.
           </div>
         </div>
       </div>

@@ -351,9 +351,10 @@ export function RoutesPage({
               </div>
             </div>
             <p className="rounded-lg bg-slate-50 p-2.5 text-[11px] leading-relaxed text-slate-600">
-              Идеальный маршрут концентрирует &gt;85% прибытий в центральной зелёной зоне{" "}
-              <span className="font-mono-num font-semibold">0.75–1.25×</span>. Высокие края графика
-              указывают на эффект «паровозиков».
+              Пороги классификации:{" "}
+              <span className="font-mono-num font-semibold">&lt;0.5×</span> — пачка,{" "}
+              <span className="font-mono-num font-semibold">0.75–1.25×</span> — целевой коридор,{" "}
+              <span className="font-mono-num font-semibold">&gt;1.5×</span> — разрыв.
             </p>
           </div>
         </div>

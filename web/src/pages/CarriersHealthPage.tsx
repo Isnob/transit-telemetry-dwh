@@ -339,8 +339,8 @@ export function CarriersHealthPage({
                   {pluralRu(row.gtfs_routes_cnt, "маршрут", "маршрута", "маршрутов")} и{" "}
                   <b className="font-mono-num text-slate-700">{fmtInt(row.gtfs_stops_cnt)}</b>{" "}
                   {pluralRu(row.gtfs_stops_cnt, "остановка", "остановки", "остановок")} (включая технические). Гибридный
-                  план объединяет <code className="rounded bg-slate-100 px-1">frequencies.csv</code> и расчёт из{" "}
-                  <code className="rounded bg-slate-100 px-1">stop_times.csv</code> (закрывает 100% Тампере и 35% маршрутов СПб без frequencies).
+                  план расписания объединяет <code className="rounded bg-slate-100 px-1">frequencies.csv</code> и расчёт из{" "}
+                  <code className="rounded bg-slate-100 px-1">stop_times.csv</code>.
                 </div>
               </div>
             ))}

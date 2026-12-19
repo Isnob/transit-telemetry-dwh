@@ -277,10 +277,10 @@ export function BottlenecksPage({
                 </div>
               </div>
 
-              {/* Engineering Diagnosis */}
-              <div className="rounded-lg border border-blue-100 bg-blue-50/70 p-3 text-xs leading-relaxed text-blue-950">
-                <div className="mb-1 text-[11px] font-semibold tracking-wide text-blue-700 uppercase">
-                  Транспортный диагноз
+              {/* Rule-based classification rationale */}
+              <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3 text-xs leading-relaxed text-slate-700">
+                <div className="mb-1 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+                  Основание классификации
                 </div>
                 {selected.diagnosis}
               </div>

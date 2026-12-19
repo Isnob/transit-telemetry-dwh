@@ -264,7 +264,9 @@ def run_detect_arrivals(
             tracks_df = tracks_df.filter(F.col("route_id") == route_id)
             stops_df = stops_df.filter(F.col("route_id") == route_id)
 
-        rank_win = Window.partitionBy("city_id", "route_id", "direction_id").orderBy(F.col("length_m").desc())
+        rank_win = Window.partitionBy("city_id", "route_id", "direction_id").orderBy(
+            F.col("length_m").desc(), F.col("shape_id").asc()
+        )
         main_tracks_df = (
             tracks_df.withColumn("_rn", F.row_number().over(rank_win))
             .filter(F.col("_rn") == 1)

@@ -79,6 +79,28 @@ class TestDirectionTracker:
         results = [tracker.process_point(ts, pos) for ts, pos in points]
         assert all(r is None for r in results)
 
+    def test_circular_route_wrap_around_emits_trip_and_starts_next_loop(self):
+        tracker = DirectionTracker(min_trip_sec=180, is_circular=True)
+        # Автобус на кольце доходит до 0.92 и на общей конечной Shapely проецирует его в 0.01
+        positions = [0.01, 0.12, 0.24, 0.36, 0.48, 0.60, 0.72, 0.84, 0.92, 0.01]
+        results = [tracker.process_point(1000 + i * 30, pos) for i, pos in enumerate(positions)]
+
+        assert results[:-1] == [None] * (len(positions) - 1)
+        assert results[-1] == (1000, 1270)
+        # Сразу открыт новый цикл от 1270, и повторный джиттер у 0.02 не даёт дубля
+        assert tracker.start_ts == 1270
+        assert tracker.process_point(1290, 0.02) is None
+        assert tracker.start_ts == 1290
+
+    def test_circular_route_still_rejects_early_teleport(self):
+        tracker = DirectionTracker(min_trip_sec=180, is_circular=True)
+        assert tracker.process_point(1000, 0.01) is None
+        assert tracker.process_point(1020, 0.15) is None
+        # Телепорт 0.15 -> 0.92 за 20 сек должен быть проигнорирован даже на кольцевом маршруте
+        assert tracker.process_point(1040, 0.92) is None
+        assert tracker.prev_pos == 0.15
+        assert tracker.max_pos_in_trip == 0.15
+
 
 class TestInterpolateArrivals:
     def test_linear_interpolation_single_and_multiple_stops(self):

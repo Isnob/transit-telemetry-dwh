@@ -46,6 +46,10 @@ sources:
         description: "Регулярное расписание по дням недели"
       - name: calendar_dates
         description: "Исключения из расписания (праздники и переносы)"
+      - name: operators
+        description: "Перевозчики (брутто-контракты / операторы, опционально по городу)"
+      - name: operator_routes
+        description: "Связь маршрутов с перевозчиками (опционально по городу)"
 
   - name: silver_data
     description: "Очищенные слои Lakehouse Silver в Iceberg (PySpark + Shapely)"

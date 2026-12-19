@@ -75,6 +75,16 @@ def line_from_wkt(wkt_str: str) -> LineString:
     return geom
 
 
+def is_closed_loop(line: LineString, max_gap_m: float = 250.0) -> bool:
+    """Определяет, является ли трасса кольцевой (старт и финиш ближе max_gap_m)."""
+    coords = line.coords
+    if len(coords) < 3:
+        return False
+    start_lon, start_lat = float(coords[0][0]), float(coords[0][1])
+    end_lon, end_lat = float(coords[-1][0]), float(coords[-1][1])
+    return haversine_m(start_lon, start_lat, end_lon, end_lat) <= max_gap_m
+
+
 def project_point(
     line: LineString,
     lon: float,

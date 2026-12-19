@@ -17,11 +17,11 @@ if TYPE_CHECKING:
     import pandas as pd
     from pyspark.sql import SparkSession
 
-MSK_TZ = ZoneInfo("Europe/Moscow")
-
 # Пороги для определения рейса
 START_ZONE_MAX = 0.03       # До 3% маршрута — автобус на стартовой конечной
 FINISH_ZONE_MIN = 0.95      # С 95% маршрута — автобус доехал до финишной конечной
+CIRCULAR_WRAP_MIN = 0.85    # Для кольцевых: прохождение >= 85% перед возвратом в зону старта
+CIRCULAR_END_MAX = 0.05     # Для кольцевых: зона замыкания кольца у общей конечной
 MAX_SILENCE_SEC = 20 * 60   # Пауза > 20 мин (глушилка/парк) сбрасывает текущий старт
 MIN_TRIP_FLOOR_SEC = 3 * 60 # Минимальная длительность даже для коротких маршрутов
 MAX_AVG_SPEED_MS = 18.0     # ~65 км/ч — потолок средней скорости по всему рейсу
@@ -63,14 +63,16 @@ def min_trip_sec_for_length(length_m: float) -> int:
 
 
 class DirectionTracker:
-    """Следит за движением одного автобуса в одном направлении и ловит полные рейсы."""
+    """Следит за движением одного автобуса в одном направлении и ловит полные рейсы (включая кольцевые)."""
 
-    def __init__(self, min_trip_sec: int) -> None:
+    def __init__(self, min_trip_sec: int, *, is_circular: bool = False) -> None:
         self.min_trip_sec = min_trip_sec
+        self.is_circular = is_circular
         self.start_ts: int | None = None
         self.prev_ts: int | None = None
         self.prev_pos: float | None = None
         self.points_in_trip = 0
+        self.max_pos_in_trip = 0.0
 
     def process_point(self, ts: int, pos: float) -> tuple[int, int] | None:
         """Обрабатывает очередной пинг; если рейс завершился — возвращает (start_ts, end_ts)."""
@@ -80,21 +82,43 @@ class DirectionTracker:
             self.prev_ts = None
             self.prev_pos = None
             self.points_in_trip = 0
+            self.max_pos_in_trip = 0.0
+
+        # Замыкание кольца: на кольцевых маршрутах Shapely проецирует финиш обратно в ~0.0
+        is_circular_wrap = (
+            self.is_circular
+            and self.start_ts is not None
+            and self.prev_pos is not None
+            and self.max_pos_in_trip >= CIRCULAR_WRAP_MIN
+            and self.prev_pos >= CIRCULAR_WRAP_MIN
+            and pos <= CIRCULAR_END_MAX
+        )
 
         # 2. Фильтр GPS-телепортов: резкий скачок за короткое время — это глюк, игнорируем
-        if self.prev_ts is not None and self.prev_pos is not None:
+        if not is_circular_wrap and self.prev_ts is not None and self.prev_pos is not None:
             dt = ts - self.prev_ts
             if dt < MAX_JUMP_SEC and abs(pos - self.prev_pos) > MAX_JUMP_POS:
                 return None
 
         finished_trip: tuple[int, int] | None = None
 
-        # 3. Гистерезис старта: обновляем start_ts на последний пинг внутри стартовой зоны
-        if pos <= START_ZONE_MAX:
+        if is_circular_wrap and self.start_ts is not None:
+            self.points_in_trip += 1
+            duration = ts - self.start_ts
+            if duration >= self.min_trip_sec and self.points_in_trip >= MIN_TRIP_POINTS:
+                finished_trip = (self.start_ts, ts)
+            # Сразу начинаем отслеживать следующий круг от общей конечной
             self.start_ts = ts
             self.points_in_trip = 1
+            self.max_pos_in_trip = pos
+        elif pos <= START_ZONE_MAX:
+            # 3. Гистерезис старта: обновляем start_ts на последний пинг внутри стартовой зоны
+            self.start_ts = ts
+            self.points_in_trip = 1
+            self.max_pos_in_trip = pos
         elif self.start_ts is not None:
             self.points_in_trip += 1
+            self.max_pos_in_trip = max(self.max_pos_in_trip, pos)
             # 4. Финиш: автобус доехал до финишной зоны, имея старт и минимум точек
             if pos >= FINISH_ZONE_MIN:
                 duration = ts - self.start_ts
@@ -102,6 +126,7 @@ class DirectionTracker:
                     finished_trip = (self.start_ts, ts)
                 self.start_ts = None
                 self.points_in_trip = 0
+                self.max_pos_in_trip = 0.0
 
         self.prev_ts = ts
         self.prev_pos = pos
@@ -139,7 +164,7 @@ def _detect_trips_pandas(pdf: pd.DataFrame) -> pd.DataFrame:
     """Выделяет рейсы одного ТС на маршруте внутри Spark-воркера через Apache Arrow."""
     import pandas as pd
 
-    from src.utils import line_from_wkt, project_point
+    from src.utils import is_closed_loop, line_from_wkt, project_point
 
     columns = [
         "id",
@@ -164,7 +189,10 @@ def _detect_trips_pandas(pdf: pd.DataFrame) -> pd.DataFrame:
     if not parsed_tracks:
         return pd.DataFrame(columns=columns)
 
-    trackers = {d_id: DirectionTracker(min_trip_sec_for_length(length_m)) for d_id, _, length_m in parsed_tracks}
+    trackers = {
+        d_id: DirectionTracker(min_trip_sec_for_length(length_m), is_circular=is_closed_loop(line))
+        for d_id, line, length_m in parsed_tracks
+    }
     ordered = pdf.sort_values("event_ts")
 
     records = []
@@ -237,7 +265,9 @@ def run_detect_trips(
     if route_id is not None:
         tracks_df = tracks_df.filter(F.col("route_id") == route_id)
 
-    rank_win = Window.partitionBy("city_id", "route_id", "direction_id").orderBy(F.col("length_m").desc())
+    rank_win = Window.partitionBy("city_id", "route_id", "direction_id").orderBy(
+        F.col("length_m").desc(), F.col("shape_id").asc()
+    )
     route_tracks_df = (
         tracks_df.withColumn("_rn", F.row_number().over(rank_win))
         .filter(F.col("_rn") == 1)
@@ -298,9 +328,9 @@ def run_detect_trips(
         detected_df.unpersist()
 
 
-def format_time(ts: int) -> str:
-    """Переводит Unix-время в строку ЧЧ:ММ:СС по Москве."""
-    return datetime.fromtimestamp(ts, tz=MSK_TZ).strftime("%H:%M:%S")
+def format_time(ts: int, timezone: str = "UTC") -> str:
+    """Переводит Unix-время в строку ЧЧ:ММ:СС в указанной таймзоне."""
+    return datetime.fromtimestamp(ts, tz=ZoneInfo(timezone)).strftime("%H:%M:%S")
 
 
 def parse_args() -> argparse.Namespace:

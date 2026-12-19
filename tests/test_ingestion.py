@@ -1,7 +1,10 @@
 import ssl
 
+import pytest
+from google.transit import gtfs_realtime_pb2
+
 from src.config import load_cities
-from src.produce_vehicles import build_ssl_verify, validate_ping
+from src.produce_vehicles import build_ssl_verify, parse_vehicle_entity, validate_ping
 
 NOW_TS = 1_700_000_000
 CITIES = load_cities()
@@ -67,3 +70,39 @@ class TestBuildSslVerify:
 
     def test_tampere_uses_default_verify(self):
         assert build_ssl_verify(TAMPERE_CITY) is True
+
+
+class TestParseVehicleEntity:
+    def test_missing_speed_is_none_not_zero(self):
+        entity = gtfs_realtime_pb2.FeedEntity(id="1")
+        entity.vehicle.vehicle.id = "veh_42"
+        entity.vehicle.trip.route_id = "10"
+        entity.vehicle.position.latitude = 61.4978
+        entity.vehicle.position.longitude = 23.7610
+        entity.vehicle.timestamp = NOW_TS - 10
+
+        parsed = parse_vehicle_entity(entity, "tampere", NOW_TS - 5, NOW_TS)
+        assert parsed is not None
+        assert parsed["speed"] is None
+        assert parsed["lat"] == pytest.approx(61.4978, rel=1e-4)
+        assert parsed["lon"] == pytest.approx(23.7610, rel=1e-4)
+
+    def test_explicit_speed_and_missing_position(self):
+        entity = gtfs_realtime_pb2.FeedEntity(id="2")
+        entity.vehicle.vehicle.id = "veh_99"
+        entity.vehicle.trip.route_id = "3"
+        entity.vehicle.position.latitude = 59.93
+        entity.vehicle.position.longitude = 30.33
+        entity.vehicle.position.speed = 8.5
+
+        parsed = parse_vehicle_entity(entity, "spb", NOW_TS - 5, NOW_TS)
+        assert parsed is not None
+        assert parsed["speed"] == pytest.approx(8.5)
+        assert parsed["event_ts"] == NOW_TS - 5
+
+        no_pos = gtfs_realtime_pb2.FeedEntity(id="3")
+        no_pos.vehicle.vehicle.id = "veh_100"
+        parsed_no_pos = parse_vehicle_entity(no_pos, "spb", NOW_TS, NOW_TS)
+        assert parsed_no_pos is not None
+        assert parsed_no_pos["lat"] is None
+        assert parsed_no_pos["lon"] is None

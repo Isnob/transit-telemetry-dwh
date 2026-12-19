@@ -45,6 +45,31 @@ def build_ssl_verify(city: dict) -> ssl.SSLContext | bool:
     return True
 
 
+def parse_vehicle_entity(
+    entity: gtfs_realtime_pb2.FeedEntity,
+    city_id: str,
+    feed_ts: int,
+    now_ts: int,
+) -> dict | None:
+    """Извлекает словарь телеметрии ТС из GTFS-RT FeedEntity с проверкой опциональных полей."""
+    if not entity.HasField("vehicle"):
+        return None
+
+    v = entity.vehicle
+    has_pos = v.HasField("position")
+    return {
+        "city_id": city_id,
+        "vehicle_id": v.vehicle.id or None,
+        "route_id": v.trip.route_id or None,
+        "trip_id": v.trip.trip_id or None,
+        "lat": float(v.position.latitude) if has_pos and v.position.HasField("latitude") else None,
+        "lon": float(v.position.longitude) if has_pos and v.position.HasField("longitude") else None,
+        "speed": float(v.position.speed) if has_pos and v.position.HasField("speed") else None,
+        "event_ts": int(v.timestamp or feed_ts),
+        "ingested_at": now_ts,
+    }
+
+
 def poll_city(
     client: httpx.Client,
     city: dict,
@@ -65,21 +90,10 @@ def poll_city(
     dlq_reasons: Counter[str] = Counter()
 
     for entity in feed.entity:
-        if not entity.HasField("vehicle"):
+        payload = parse_vehicle_entity(entity, city["city_id"], int(feed.header.timestamp), now_ts)
+        if payload is None:
             continue
 
-        v = entity.vehicle
-        payload = {
-            "city_id": city["city_id"],
-            "vehicle_id": v.vehicle.id or None,
-            "route_id": v.trip.route_id or None,
-            "trip_id": v.trip.trip_id or None,
-            "lat": float(v.position.latitude),
-            "lon": float(v.position.longitude),
-            "speed": float(v.position.speed),
-            "event_ts": int(v.timestamp or feed.header.timestamp),
-            "ingested_at": now_ts,
-        }
         key = f"{city['city_id']}:{payload['vehicle_id'] or 'unknown'}"
 
         error = validate_ping(payload, now_ts, city["bbox"])

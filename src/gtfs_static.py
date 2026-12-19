@@ -77,6 +77,8 @@ GTFS_TABLES: list[tuple[str, str, StructType]] = [
                 StructField("circular", IntegerType(), True),
                 StructField("urban", IntegerType(), True),
                 StructField("night", IntegerType(), True),
+                StructField("route_color", StringType(), True),
+                StructField("route_text_color", StringType(), True),
             ]
         ),
     ),
@@ -150,6 +152,28 @@ GTFS_TABLES: list[tuple[str, str, StructType]] = [
             ]
         ),
     ),
+    (
+        "operators",
+        "operators.csv",
+        StructType(
+            [
+                StructField("operator_id", StringType(), True),
+                StructField("operator_name", StringType(), True),
+                StructField("operator_phone", StringType(), True),
+                StructField("operator_address", StringType(), True),
+            ]
+        ),
+    ),
+    (
+        "operator_routes",
+        "operator_routes.csv",
+        StructType(
+            [
+                StructField("operator_id", StringType(), True),
+                StructField("route_id", StringType(), True),
+            ]
+        ),
+    ),
 ]
 
 SPARK_SQL_TYPE_MAP = {
@@ -201,10 +225,11 @@ def _ensure_gtfs_tables(spark: SparkSession, catalog: str) -> str:
         """
     )
     for table_name, _, schema in GTFS_TABLES:
+        full_table = f"{catalog}.gtfs_static.{table_name}"
         cols_ddl = ", ".join(f"{f.name} {SPARK_SQL_TYPE_MAP[type(f.dataType)]}" for f in schema.fields)
         spark.sql(
             f"""
-            CREATE TABLE IF NOT EXISTS {catalog}.gtfs_static.{table_name} (
+            CREATE TABLE IF NOT EXISTS {full_table} (
                 city_id STRING,
                 {cols_ddl}
             )
@@ -212,6 +237,15 @@ def _ensure_gtfs_tables(spark: SparkSession, catalog: str) -> str:
             PARTITIONED BY (city_id)
             """
         )
+        # Безопасная эволюция схемы для уже созданных Iceberg-таблиц (например, новые колонки routes)
+        existing_cols = set(spark.table(full_table).columns)
+        missing_cols = [
+            f"{f.name} {SPARK_SQL_TYPE_MAP[type(f.dataType)]}"
+            for f in schema.fields
+            if f.name not in existing_cols
+        ]
+        if missing_cols:
+            spark.sql(f"ALTER TABLE {full_table} ADD COLUMNS ({', '.join(missing_cols)})")
     return cities_table
 
 

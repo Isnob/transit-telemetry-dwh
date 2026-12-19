@@ -32,6 +32,15 @@ class TestLakehouseGeometry:
         assert project_point(line, 30.32, 59.93) == pytest.approx(1.0)
         assert project_point(line, 30.31, 59.95, max_dist_deg=0.0015) is None
 
+    def test_is_closed_loop_detection(self):
+        pytest.importorskip("shapely")
+        from src.utils import build_track_line, is_closed_loop
+
+        linear = build_track_line([(30.30, 59.93), (30.35, 59.93), (30.40, 59.93)])
+        loop = build_track_line([(30.30, 59.93), (30.32, 59.94), (30.3005, 59.9302)])
+        assert is_closed_loop(linear) is False
+        assert is_closed_loop(loop) is True
+
 
 class TestDeterministicTripId:
     def test_trip_id_is_positive_and_deterministic(self):

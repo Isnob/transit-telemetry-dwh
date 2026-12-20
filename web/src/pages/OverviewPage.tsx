@@ -1,23 +1,10 @@
 import { useEffect, useState } from "react";
-import {
-  Area,
-  Bar,
-  CartesianGrid,
-  ComposedChart,
-  Line,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-import { AlertTriangle, ArrowRight, Info, TrendingUp } from "lucide-react";
+import { AlertTriangle, ArrowRight, Info } from "lucide-react";
 import { api } from "../lib/api";
 import {
   fmtDurationSec,
   fmtInt,
   fmtNum,
-  fmtShortDate,
   fmtSigned,
   getModeMeta,
   pluralRu,
@@ -33,6 +20,9 @@ import type {
 import { BottleneckClassBadge, GradeBadge, ModeBadge, RoutePill } from "../components/Badges";
 import { InfoPopover } from "../components/InfoPopover";
 import { KpiCard } from "../components/KpiCard";
+import { DailyTrendChart } from "../components/DailyTrendChart";
+import { HourlyPulseChart } from "../components/HourlyPulseChart";
+import { WavyProgress } from "../components/WavyProgress";
 
 interface OverviewPageProps {
   cityId: string;
@@ -54,7 +44,6 @@ export function OverviewPage({
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [pulseView, setPulseView] = useState<"wait" | "anomalies">("wait");
   const [routeTab, setRouteTab] = useState<"worst" | "best">("worst");
 
   useEffect(() => {
@@ -80,12 +69,12 @@ export function OverviewPage({
       <div className="space-y-5">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
           {Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} className="h-32 animate-pulse rounded-xl border border-slate-200 bg-white" />
+            <div key={i} className="m3e-card h-36 animate-pulse" />
           ))}
         </div>
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
-          <div className="h-80 animate-pulse rounded-xl border border-slate-200 bg-white xl:col-span-2" />
-          <div className="h-80 animate-pulse rounded-xl border border-slate-200 bg-white" />
+          <div className="m3e-card h-80 animate-pulse xl:col-span-2" />
+          <div className="m3e-card h-80 animate-pulse" />
         </div>
       </div>
     );
@@ -93,7 +82,7 @@ export function OverviewPage({
 
   if (error) {
     return (
-      <div className="rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-800">
+      <div className="m3e-card border-red-200 bg-red-50/90 p-5 text-sm text-red-800">
         Ошибка загрузки аналитики: {error}
       </div>
     );
@@ -123,20 +112,10 @@ export function OverviewPage({
         ? "amber"
         : "red";
 
-  const observedHours = data.hourly_pulse.map((h) => h.local_hour);
-  const hourRangeLabel =
-    observedHours.length === 0
-      ? "нет данных"
-      : observedHours.length === 1
-        ? `${String(observedHours[0]).padStart(2, "0")}:00`
-        : `${String(observedHours[0]).padStart(2, "0")}:00–${String(observedHours[observedHours.length - 1]).padStart(2, "0")}:59`;
-
-  const daysCount = data.daily_trend.length;
-
   return (
     <div className="space-y-5">
       {!hasObservations && (
-        <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 p-4 text-xs text-amber-900">
+        <div className="m3e-card flex items-start gap-3 border-amber-200 bg-amber-50/85 p-4 text-xs text-amber-950">
           <Info className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-600" />
           <div>
             <span className="font-semibold">За выбранное сочетание фильтров пока нет наблюдений.</span>{" "}
@@ -236,214 +215,16 @@ export function OverviewPage({
       {/* Main Charts Row */}
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
         {/* Hourly Network Dynamics */}
-        <div className="rounded-xl border border-slate-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] xl:col-span-2">
-          <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-1.5">
-                <h2 className="text-sm font-semibold text-slate-900">
-                  Почасовая динамика сети ({hourRangeLabel})
-                </h2>
-                <InfoPopover
-                  align="left"
-                  title="Как читать почасовой график"
-                  description="Показывает реальные часы, по которым в хранилище накоплены телеметрические данные. Чем меньше зазор между синей линией (факт) и пунктиром (расписание), тем точнее ходит транспорт."
-                  formula="Зазор = Факт. ожидание (AWT) − Плановое ожидание (SWT) = EWT"
-                />
-              </div>
-              <p className="mt-0.5 text-xs text-slate-500">
-                {pulseView === "wait"
-                  ? "Среднее время ожидания на остановке по часам суток: факт против планового расписания"
-                  : "Доля «паровозиков» и разрывов по часам суток вместе с процентом рейсов по графику"}
-              </p>
-            </div>
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setPulseView("wait")}
-                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
-                  pulseView === "wait" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-500 hover:text-slate-800"
-                }`}
-              >
-                Время ожидания
-              </button>
-              <button
-                type="button"
-                onClick={() => setPulseView("anomalies")}
-                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
-                  pulseView === "anomalies" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-500 hover:text-slate-800"
-                }`}
-              >
-                Сбои графика (%)
-              </button>
-            </div>
-          </div>
-
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-            {pulseView === "wait" ? (
-              <div className="flex flex-wrap items-center gap-4">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-blue-600" /> Фактическое ожидание
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-0.5 w-4 border-t-2 border-dashed border-slate-500" /> По расписанию
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-xs bg-amber-500/80" /> Лишнее ожидание (EWT)
-                </span>
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center gap-4">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-xs bg-red-600" /> Паровозики (%)
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-xs bg-amber-500" /> Разрывы (%)
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-0.5 w-4 bg-emerald-600" /> По графику (%)
-                </span>
-              </div>
-            )}
-            <span className="text-[11px] text-slate-400">
-              {observedHours.length} {pluralRu(observedHours.length, "час наблюдений", "часа наблюдений", "часов наблюдений")}
-            </span>
-          </div>
-
-          {data.hourly_pulse.length === 0 ? (
-            <div className="flex h-[265px] items-center justify-center rounded-lg border border-dashed border-slate-200 text-xs text-slate-400">
-              Нет почасовых наблюдений для выбранных фильтров
-            </div>
-          ) : (
-            <div className="h-[265px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                {pulseView === "wait" ? (
-                  <ComposedChart data={data.hourly_pulse} margin={{ top: 8, right: 12, left: -4, bottom: 0 }}>
-                    <defs>
-                      <linearGradient id="awtGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#2563EB" stopOpacity={0.2} />
-                        <stop offset="95%" stopColor="#2563EB" stopOpacity={0.02} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                    <XAxis
-                      dataKey="local_hour"
-                      tickFormatter={(h: number) => `${String(h).padStart(2, "0")}:00`}
-                      tick={{ fontSize: 11, fill: "#64748B" }}
-                      axisLine={{ stroke: "#CBD5E1" }}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      tick={{ fontSize: 11, fill: "#64748B" }}
-                      axisLine={false}
-                      tickLine={false}
-                      unit=" мин"
-                      width={54}
-                    />
-                    <ReferenceLine y={0} stroke="#CBD5E1" />
-                    <Tooltip
-                      contentStyle={{
-                        borderRadius: "10px",
-                        border: "1px solid #E2E8F0",
-                        boxShadow: "0 8px 20px rgba(15,23,42,0.1)",
-                        fontSize: "12px",
-                      }}
-                      labelFormatter={(h, payload) => {
-                        const cnt = payload?.[0]?.payload?.valid_headways_cnt as number | undefined;
-                        return `${String(h).padStart(2, "0")}:00–${String(h).padStart(2, "0")}:59${cnt ? ` · ${fmtInt(cnt)} интервалов` : ""}`;
-                      }}
-                      formatter={(value: number, name: string) => {
-                        const labels: Record<string, string> = {
-                          awt_min: "Фактическое ожидание",
-                          swt_min: "Ожидание по расписанию",
-                          ewt_min: "Лишнее ожидание (EWT)",
-                        };
-                        return [`${name === "ewt_min" ? fmtSigned(value, 2) : value.toFixed(2)} мин`, labels[name] ?? name];
-                      }}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="awt_min"
-                      stroke="#2563EB"
-                      strokeWidth={2.2}
-                      fill="url(#awtGrad)"
-                      dot={{ r: 3.5, fill: "#2563EB", strokeWidth: 0 }}
-                      name="awt_min"
-                      isAnimationActive={false}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="swt_min"
-                      stroke="#64748B"
-                      strokeWidth={1.8}
-                      strokeDasharray="5 4"
-                      dot={{ r: 3, fill: "#64748B", strokeWidth: 0 }}
-                      name="swt_min"
-                      isAnimationActive={false}
-                    />
-                    <Bar
-                      dataKey="ewt_min"
-                      fill="#F59E0B"
-                      opacity={0.78}
-                      radius={[3, 3, 0, 0]}
-                      barSize={14}
-                      name="ewt_min"
-                      isAnimationActive={false}
-                    />
-                  </ComposedChart>
-                ) : (
-                  <ComposedChart data={data.hourly_pulse} margin={{ top: 8, right: 12, left: -10, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                    <XAxis
-                      dataKey="local_hour"
-                      tickFormatter={(h: number) => `${String(h).padStart(2, "0")}:00`}
-                      tick={{ fontSize: 11, fill: "#64748B" }}
-                      axisLine={{ stroke: "#CBD5E1" }}
-                      tickLine={false}
-                    />
-                    <YAxis tick={{ fontSize: 11, fill: "#64748B" }} axisLine={false} tickLine={false} unit="%" />
-                    <Tooltip
-                      contentStyle={{
-                        borderRadius: "10px",
-                        border: "1px solid #E2E8F0",
-                        boxShadow: "0 8px 20px rgba(15,23,42,0.1)",
-                        fontSize: "12px",
-                      }}
-                      labelFormatter={(h, payload) => {
-                        const cnt = payload?.[0]?.payload?.valid_headways_cnt as number | undefined;
-                        return `${String(h).padStart(2, "0")}:00–${String(h).padStart(2, "0")}:59${cnt ? ` · ${fmtInt(cnt)} интервалов` : ""}`;
-                      }}
-                      formatter={(value: number, name: string) => {
-                        const labels: Record<string, string> = {
-                          bunching_rate_pct: "Паровозики",
-                          gap_rate_pct: "Разрывы интервалов",
-                          headway_adherence_pct: "Прибытие по графику",
-                        };
-                        return [`${value.toFixed(1)}%`, labels[name] ?? name];
-                      }}
-                    />
-                    <Bar dataKey="bunching_rate_pct" stackId="a" fill="#DC2626" barSize={16} name="bunching_rate_pct" isAnimationActive={false} />
-                    <Bar dataKey="gap_rate_pct" stackId="a" fill="#F59E0B" radius={[4, 4, 0, 0]} barSize={16} name="gap_rate_pct" isAnimationActive={false} />
-                    <Line
-                      type="monotone"
-                      dataKey="headway_adherence_pct"
-                      stroke="#059669"
-                      strokeWidth={2.2}
-                      dot={{ r: 3.5, fill: "#059669", strokeWidth: 0 }}
-                      name="headway_adherence_pct"
-                      isAnimationActive={false}
-                    />
-                  </ComposedChart>
-                )}
-              </ResponsiveContainer>
-            </div>
-          )}
-        </div>
+        <HourlyPulseChart
+          hourlyPulse={data.hourly_pulse}
+          hourlyTimeline={data.hourly_timeline}
+        />
 
         {/* Mode Comparison Matrix */}
-        <div className="rounded-xl border border-slate-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+        <div className="m3e-card p-5">
           <div>
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-slate-900">Срез по видам транспорта</h2>
+              <h2 className="text-[15px] font-bold tracking-tight text-[#0D1626]">Срез по видам транспорта</h2>
               <InfoPopover
                 title="Взвешенное сравнение видов"
                 description="Показатели взвешены по реальному числу интервалов и завершённых рейсов каждого маршрута, а число машин (ТС) посчитано без дублирования по направлениям."
@@ -459,7 +240,7 @@ export function OverviewPage({
                 return (
                   <div
                     key={m.transport_mode}
-                    className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 transition-colors hover:border-slate-200 hover:bg-white"
+                    className="m3e-tonal-tile p-3.5 transition-colors hover:bg-[#E7EEF9]/70"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <ModeBadge mode={m.transport_mode} />
@@ -471,14 +252,8 @@ export function OverviewPage({
                     <div className="mt-1 text-[11px] text-slate-400">
                       {fmtInt(m.routes_cnt)} маршр. · {fmtInt(m.active_vehicles_cnt)} ТС
                     </div>
-                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80">
-                      <div
-                        className="h-full rounded-full transition-all"
-                        style={{
-                          width: `${Math.min(100, m.reliability_score)}%`,
-                          backgroundColor: meta.color,
-                        }}
-                      />
+                    <div className="mt-2">
+                      <WavyProgress value={m.reliability_score} color={meta.color} />
                     </div>
                     <div className="mt-2.5 grid grid-cols-3 gap-2 text-[11px]">
                       <div>
@@ -509,134 +284,44 @@ export function OverviewPage({
       </div>
 
       {/* Daily Trend */}
-      <div className="rounded-xl border border-slate-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <TrendingUp className="h-4 w-4 text-blue-600" />
-            <h2 className="text-sm font-semibold text-slate-900">Динамика по дням наблюдений</h2>
-            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-              {daysCount} {pluralRu(daysCount, "день", "дня", "дней")} в DWH
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-500">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-blue-700" /> Индекс надёжности (0–100)
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-xs bg-amber-500/60" /> Лишнее ожидание EWT (мин)
-            </span>
-          </div>
-        </div>
-
-        {data.daily_trend.length === 0 ? (
-          <div className="flex h-[180px] items-center justify-center rounded-lg border border-dashed border-slate-200 text-xs text-slate-400">
-            Нет дневных срезов для выбранных фильтров
-          </div>
-        ) : (
-          <div className="h-[210px] w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={data.daily_trend} margin={{ top: 14, right: 8, left: -10, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                <XAxis
-                  dataKey="service_date"
-                  tickFormatter={(d: string) => fmtShortDate(d)}
-                  tick={{ fontSize: 11, fill: "#64748B" }}
-                  axisLine={{ stroke: "#CBD5E1" }}
-                  tickLine={false}
-                />
-                <YAxis
-                  yAxisId="left"
-                  domain={[0, 100]}
-                  ticks={[0, 25, 50, 75, 100]}
-                  tick={{ fontSize: 11, fill: "#64748B" }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <YAxis
-                  yAxisId="right"
-                  orientation="right"
-                  domain={["auto", "auto"]}
-                  tickFormatter={(v: number) => `${v.toFixed(1)} мин`}
-                  tick={{ fontSize: 11, fill: "#64748B" }}
-                  axisLine={false}
-                  tickLine={false}
-                  width={68}
-                />
-                <Tooltip
-                  contentStyle={{
-                    borderRadius: "10px",
-                    border: "1px solid #E2E8F0",
-                    boxShadow: "0 8px 20px rgba(15,23,42,0.1)",
-                    fontSize: "12px",
-                  }}
-                  labelFormatter={(dt, payload) => {
-                    const row = payload?.[0]?.payload;
-                    if (!row) return String(dt);
-                    const dayTag = row.day_type === "weekend" ? "выходной" : "будни";
-                    const partialNote = row.valid_headways_cnt < 100 ? " · неполные сутки" : "";
-                    return `${fmtShortDate(String(dt))} (${dayTag}) · ${fmtInt(row.completed_trips_cnt)} рейсов${partialNote}`;
-                  }}
-                  formatter={(value: number, name: string) => {
-                    if (name === "reliability_score") return [`${value.toFixed(1)} / 100`, "Индекс надёжности"];
-                    if (name === "ewt_min") return [`${fmtSigned(value, 2)} мин`, "Лишнее ожидание (EWT)"];
-                    return [value, name];
-                  }}
-                />
-                <Bar yAxisId="right" dataKey="ewt_min" fill="#F59E0B" opacity={0.55} barSize={28} radius={[4, 4, 0, 0]} isAnimationActive={false} />
-                <Line
-                  yAxisId="left"
-                  type="monotone"
-                  dataKey="reliability_score"
-                  stroke="#1D4ED8"
-                  strokeWidth={2.4}
-                  dot={{ r: 4.5, fill: "#1D4ED8", stroke: "#FFFFFF", strokeWidth: 1.5 }}
-                  activeDot={{ r: 6 }}
-                  isAnimationActive={false}
-                />
-              </ComposedChart>
-            </ResponsiveContainer>
-          </div>
-        )}
-      </div>
+      <DailyTrendChart dailyTrend={data.daily_trend} />
 
       {/* Actionable Watchlists */}
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
         {/* Routes Watchlist */}
-        <div className="rounded-xl border border-slate-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+        <div className="m3e-card p-5">
           <div className="mb-4 flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-semibold text-slate-900">Рейтинг маршрутов</h2>
-              <p className="text-xs text-slate-500">Нажмите на маршрут для карты трассы и разбора интервалов</p>
+              <h2 className="text-[15px] font-bold tracking-tight text-[#0D1626]">Рейтинг маршрутов</h2>
+              <p className="text-xs text-[#4A5872]">Нажмите на маршрут для карты трассы и разбора интервалов</p>
             </div>
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+            <div className="m3e-segmented">
               <button
                 type="button"
+                data-active={routeTab === "worst"}
                 onClick={() => setRouteTab("worst")}
-                className={`rounded-md px-2.5 py-1 font-medium ${
-                  routeTab === "worst" ? "bg-white text-red-700 shadow-2xs" : "text-slate-500"
-                }`}
+                className="m3e-segmented-btn"
               >
                 Проблемные
               </button>
               <button
                 type="button"
+                data-active={routeTab === "best"}
                 onClick={() => setRouteTab("best")}
-                className={`rounded-md px-2.5 py-1 font-medium ${
-                  routeTab === "best" ? "bg-white text-emerald-700 shadow-2xs" : "text-slate-500"
-                }`}
+                className="m3e-segmented-btn"
               >
                 Лидеры
               </button>
             </div>
           </div>
 
-          <div className="divide-y divide-slate-100">
+          <div className="space-y-1">
             {watchlistRoutes.map((r) => (
               <button
                 key={`${r.route_id}:${r.direction_id}`}
                 type="button"
                 onClick={() => onOpenRoute(r.route_id, r.direction_id)}
-                className="group flex w-full items-center justify-between gap-3 py-2.5 text-left transition-colors hover:bg-slate-50/90"
+                className="group flex w-full items-center justify-between gap-3 rounded-2xl px-2.5 py-2.5 text-left transition-colors hover:bg-[#EDF2FA]/85"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <RoutePill shortName={r.route_short_name} mode={r.transport_mode} color={r.route_color} />
@@ -659,24 +344,24 @@ export function OverviewPage({
         </div>
 
         {/* Severe Bottlenecks Watchlist */}
-        <div className="rounded-xl border border-slate-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+        <div className="m3e-card p-5">
           <div className="mb-4 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 text-red-600" />
               <div>
-                <h2 className="text-sm font-semibold text-slate-900">Критические перегоны</h2>
-                <p className="text-xs text-slate-500">Нажмите для перехода к участку на карте заторов</p>
+                <h2 className="text-[15px] font-bold tracking-tight text-[#0D1626]">Критические перегоны</h2>
+                <p className="text-xs text-[#4A5872]">Нажмите для перехода к участку на карте заторов</p>
               </div>
             </div>
           </div>
 
-          <div className="divide-y divide-slate-100">
+          <div className="space-y-1">
             {data.top_bottlenecks.map((b) => (
               <button
                 key={`${b.route_id}:${b.direction_id}:${b.from_stop_id}:${b.to_stop_id}`}
                 type="button"
                 onClick={() => onOpenBottleneck(b)}
-                className="group flex w-full items-center justify-between gap-3 py-2.5 text-left transition-colors hover:bg-slate-50/90"
+                className="group flex w-full items-center justify-between gap-3 rounded-2xl px-2.5 py-2.5 text-left transition-colors hover:bg-[#EDF2FA]/85"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <RoutePill shortName={b.route_short_name} mode={b.transport_mode} />

@@ -173,9 +173,9 @@ export function BottlenecksMap({
           ];
 
   return (
-    <div className="isolate relative z-0 h-full min-h-[500px] w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
+    <div className="isolate relative z-0 h-full min-h-[500px] w-full overflow-hidden rounded-[24px] border border-[#0D1626]/8 bg-white shadow-[0_1px_2px_rgba(13,22,38,0.04)]">
       <div ref={containerRef} className="h-full w-full" />
-      <div className="pointer-events-none absolute right-3 bottom-3 z-[400] flex flex-wrap items-center gap-2.5 rounded-lg border border-slate-200/90 bg-white/95 px-3 py-1.5 text-[11px] text-slate-600 shadow-xs backdrop-blur-xs">
+      <div className="pointer-events-none absolute right-3 bottom-3 z-[400] flex flex-wrap items-center gap-2.5 rounded-full border border-[#0D1626]/8 bg-white/95 px-3.5 py-1.5 text-[11px] text-[#384760] shadow-xs backdrop-blur-md">
         <span className="font-semibold text-slate-500">
           {colorBy === "speed" ? "Скорость:" : colorBy === "tti" ? "Замедление (TTI):" : "Нестабильность (BTI):"}
         </span>

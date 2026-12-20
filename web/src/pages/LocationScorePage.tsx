@@ -6,9 +6,14 @@ import type { CityInfo, DataSourceMeta, LocationScoreResponse } from "../types/a
 import { ModeBadge } from "../components/Badges";
 import { InfoPopover } from "../components/InfoPopover";
 import { LocationMap } from "../components/LocationMap";
+import { WavyProgress } from "../components/WavyProgress";
 
 interface LocationScorePageProps {
   city: CityInfo;
+  urlLat: number | null;
+  urlLon: number | null;
+  urlRadiusM: number | null;
+  onChangeLocation: (lat: number, lon: number, radiusM: number, replace?: boolean) => void;
   onDataSource: (meta: DataSourceMeta) => void;
 }
 
@@ -45,22 +50,25 @@ const TIER_STYLES: Record<string, { bg: string; text: string; border: string; la
   },
 };
 
-export function LocationScorePage({ city, onDataSource }: LocationScorePageProps) {
+export function LocationScorePage({
+  city,
+  urlLat,
+  urlLon,
+  urlRadiusM,
+  onChangeLocation,
+  onDataSource,
+}: LocationScorePageProps) {
   const defaultPoint = city.landmarks[0] ?? { name: city.display_name, lat: city.center.lat, lon: city.center.lon };
-  const [coords, setCoords] = useState<{ lat: number; lon: number }>({
-    lat: defaultPoint.lat,
-    lon: defaultPoint.lon,
-  });
-  const [radiusM, setRadiusM] = useState<number>(500);
+  const coords = {
+    lat: urlLat ?? defaultPoint.lat,
+    lon: urlLon ?? defaultPoint.lon,
+  };
+  const radiusM = urlRadiusM ?? 500;
+
   const [data, setData] = useState<LocationScoreResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [showApi, setShowApi] = useState(false);
   const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    const pt = city.landmarks[0] ?? { lat: city.center.lat, lon: city.center.lon };
-    setCoords({ lat: pt.lat, lon: pt.lon });
-  }, [city.city_id]);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -97,11 +105,11 @@ export function LocationScorePage({ city, onDataSource }: LocationScorePageProps
   return (
     <div className="space-y-4">
       {/* Landmark Presets + Radius Control */}
-      <div className="space-y-2.5 rounded-xl border border-slate-200/90 bg-white p-3.5 shadow-2xs">
+      <div className="m3e-card space-y-2.5 p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 inline-flex items-center gap-1 text-xs font-medium text-slate-500">
-              <MapPin className="h-3.5 w-3.5 text-blue-600" />
+            <span className="mr-1 inline-flex items-center gap-1 text-xs font-semibold text-[#4A5872]">
+              <MapPin className="h-3.5 w-3.5 text-[var(--hue-accent)]" />
               Точки:
             </span>
             {city.landmarks.map((lm) => {
@@ -110,11 +118,11 @@ export function LocationScorePage({ city, onDataSource }: LocationScorePageProps
                 <button
                   key={lm.name}
                   type="button"
-                  onClick={() => setCoords({ lat: lm.lat, lon: lm.lon })}
-                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                  onClick={() => onChangeLocation(lm.lat, lm.lon, radiusM, false)}
+                  className={`rounded-full px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-all ${
                     active
-                      ? "border-blue-300 bg-blue-50 text-blue-800"
-                      : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-white hover:text-slate-900"
+                      ? "bg-[var(--hue-container)] text-[var(--hue-on-container)] shadow-2xs"
+                      : "bg-[#F2F6FC] text-[#384760] hover:bg-[#E7EEF9] hover:text-[#0D1626]"
                   }`}
                 >
                   {lm.name}
@@ -124,7 +132,7 @@ export function LocationScorePage({ city, onDataSource }: LocationScorePageProps
           </div>
 
           <div className="flex items-center gap-3">
-            <label className="flex items-center gap-2 text-xs whitespace-nowrap text-slate-600">
+            <label className="flex items-center gap-2 text-xs whitespace-nowrap text-[#4A5872]">
               <span>Радиус:</span>
               <input
                 type="range"
@@ -132,18 +140,18 @@ export function LocationScorePage({ city, onDataSource }: LocationScorePageProps
                 max={1000}
                 step={50}
                 value={radiusM}
-                onChange={(e) => setRadiusM(Number(e.target.value))}
-                className="w-24 accent-blue-600"
+                onChange={(e) => onChangeLocation(coords.lat, coords.lon, Number(e.target.value), true)}
+                className="w-24 accent-[var(--hue-accent)]"
               />
-              <span className="font-mono-num w-12 text-right font-semibold text-slate-900">{radiusM} м</span>
+              <span className="font-mono-num w-12 text-right font-bold text-[#0D1626]">{radiusM} м</span>
             </label>
             <button
               type="button"
               onClick={() => setShowApi((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-all ${
                 showApi
-                  ? "border-slate-900 bg-slate-900 text-white"
-                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                  ? "bg-[#0D1626] text-white"
+                  : "bg-[#F2F6FC] text-[#1F2D45] hover:bg-[#E7EEF9]"
               }`}
             >
               <Code2 className="h-3.5 w-3.5" />
@@ -155,7 +163,7 @@ export function LocationScorePage({ city, onDataSource }: LocationScorePageProps
 
       {/* Optional Live B2B REST API Drawer */}
       {showApi && (
-        <div className="rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs text-slate-200">
+        <div className="rounded-[24px] border border-slate-800 bg-[#0D1626] p-4 text-xs text-slate-200 shadow-lg">
           <div className="flex items-center justify-between gap-2">
             <span className="font-mono-num text-[11px] text-emerald-400">
               GET /api/v1/location-score (B2B PropTech / Ритейл / ПВЗ)
@@ -163,13 +171,13 @@ export function LocationScorePage({ city, onDataSource }: LocationScorePageProps
             <button
               type="button"
               onClick={copyCurl}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+              className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-800 px-3 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
             >
               {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
               {copied ? "Скопировано" : "Копировать curl"}
             </button>
           </div>
-          <pre className="font-mono-num mt-2 overflow-x-auto rounded-lg bg-slate-900 p-2.5 text-[11px] text-sky-300">
+          <pre className="font-mono-num mt-2 overflow-x-auto rounded-2xl bg-slate-900/90 p-3 text-[11px] text-sky-300">
             {curlCmd}
           </pre>
         </div>
@@ -183,18 +191,18 @@ export function LocationScorePage({ city, onDataSource }: LocationScorePageProps
             lon={coords.lon}
             radiusM={radiusM}
             stops={data?.stops ?? []}
-            onPickPoint={(lat, lon) => setCoords({ lat, lon })}
+            onPickPoint={(lat, lon) => onChangeLocation(lat, lon, radiusM, false)}
           />
         </div>
 
         {/* Location Score Card */}
-        <div className="flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-5 shadow-2xs">
+        <div className="m3e-card flex flex-col justify-between p-5">
           {data ? (
             <div className="space-y-4">
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+                    <span className="text-[11px] font-semibold tracking-wide text-[#4A5872] uppercase">
                       Оценка доступности точки
                     </span>
                     <InfoPopover
@@ -205,21 +213,21 @@ export function LocationScorePage({ city, onDataSource }: LocationScorePageProps
                     />
                   </div>
                   <span
-                    className={`rounded-lg border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap ${tierStyle.bg} ${tierStyle.border} ${tierStyle.text}`}
+                    className={`rounded-full border px-3 py-0.5 text-xs font-semibold whitespace-nowrap ${tierStyle.bg} ${tierStyle.border} ${tierStyle.text}`}
                   >
                     {tierStyle.labelRu}
                   </span>
                 </div>
                 <div className="flex items-baseline gap-1.5">
-                  <span className="font-mono-num text-4xl font-bold text-slate-900">
+                  <span className="font-mono-num text-4xl font-bold tracking-tight text-[#0D1626]">
                     {data.score.toFixed(1)}
                   </span>
-                  <span className="text-sm text-slate-400">/ 100</span>
+                  <span className="text-sm text-[#6B7A94]">/ 100</span>
                 </div>
               </div>
 
               {/* 3-Factor Transparent Breakdown */}
-              <div className="space-y-2 border-y border-slate-100 py-3">
+              <div className="space-y-2.5 border-y border-[#0D1626]/7 py-3.5">
                 {[
                   { label: "Эффективный подвоз (50%)", val: data.score_supply_component },
                   { label: "Разнообразие и рельсы (25%)", val: data.score_diversity_component },
@@ -227,22 +235,19 @@ export function LocationScorePage({ city, onDataSource }: LocationScorePageProps
                 ].map((c) => (
                   <div key={c.label}>
                     <div className="flex justify-between text-[11px]">
-                      <span className="text-slate-500">{c.label}</span>
-                      <span className="font-mono-num font-semibold text-slate-800">{c.val.toFixed(1)}</span>
+                      <span className="text-[#4A5872]">{c.label}</span>
+                      <span className="font-mono-num font-bold text-[#0D1626]">{c.val.toFixed(1)}</span>
                     </div>
-                    <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className="h-full rounded-full bg-blue-600 transition-all"
-                        style={{ width: `${Math.min(100, c.val)}%` }}
-                      />
+                    <div className="mt-1.5">
+                      <WavyProgress value={c.val} color="var(--hue-accent)" />
                     </div>
                   </div>
                 ))}
               </div>
 
               {/* Paper Transit vs Reality Card */}
-              <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3">
-                <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 uppercase">
+              <div className="m3e-tonal-tile p-3.5">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[#4A5872] uppercase">
                   <span className="inline-flex items-center gap-1">
                     <span>Реальный подвоз vs расписание</span>
                     <InfoPopover
@@ -263,38 +268,38 @@ export function LocationScorePage({ city, onDataSource }: LocationScorePageProps
                 </div>
                 <div className="mt-2 grid grid-cols-2 gap-2">
                   <div>
-                    <div className="text-[11px] text-slate-400">Факт в час пик</div>
-                    <div className="font-mono-num text-base font-bold text-slate-900">
+                    <div className="text-[11px] text-[#5B6B84]">Факт в час пик</div>
+                    <div className="font-mono-num text-base font-bold text-[#0D1626]">
                       {data.effective_actual_veh_per_hour.toFixed(1)}{" "}
-                      <span className="text-[11px] font-normal text-slate-500">ТС/ч</span>
+                      <span className="text-[11px] font-normal text-[#5B6B84]">ТС/ч</span>
                     </div>
                   </div>
                   <div>
-                    <div className="text-[11px] text-slate-400">По расписанию</div>
-                    <div className="font-mono-num text-base font-semibold text-slate-600">
+                    <div className="text-[11px] text-[#5B6B84]">По расписанию</div>
+                    <div className="font-mono-num text-base font-semibold text-[#4A5872]">
                       {data.effective_scheduled_veh_per_hour.toFixed(1)}{" "}
-                      <span className="text-[11px] font-normal text-slate-500">ТС/ч</span>
+                      <span className="text-[11px] font-normal text-[#5B6B84]">ТС/ч</span>
                     </div>
                   </div>
                 </div>
-                <p className="mt-2 text-[11px] leading-snug text-slate-500">
+                <p className="mt-2 text-[11px] leading-snug text-[#5B6B84]">
                   Ближние остановки имеют больший вес, маршруты дедуплицированы, учтён реальный пеший путь ×1.25.
                 </p>
               </div>
 
               {/* Key Catchment Numbers */}
               <div className="grid grid-cols-3 gap-2 text-center">
-                <div className="rounded-lg border border-slate-100 p-2">
-                  <div className="text-[10px] text-slate-400 uppercase">Остановки</div>
-                  <div className="font-mono-num mt-0.5 text-base font-bold text-slate-900">{data.stops_in_radius}</div>
+                <div className="m3e-tonal-tile p-2.5">
+                  <div className="text-[10px] font-semibold text-[#5B6B84] uppercase">Остановки</div>
+                  <div className="font-mono-num mt-0.5 text-base font-bold text-[#0D1626]">{data.stops_in_radius}</div>
                 </div>
-                <div className="rounded-lg border border-slate-100 p-2">
-                  <div className="text-[10px] text-slate-400 uppercase">Маршруты</div>
-                  <div className="font-mono-num mt-0.5 text-base font-bold text-slate-900">{data.unique_routes_cnt}</div>
+                <div className="m3e-tonal-tile p-2.5">
+                  <div className="text-[10px] font-semibold text-[#5B6B84] uppercase">Маршруты</div>
+                  <div className="font-mono-num mt-0.5 text-base font-bold text-[#0D1626]">{data.unique_routes_cnt}</div>
                 </div>
-                <div className="rounded-lg border border-slate-100 p-2">
-                  <div className="text-[10px] text-slate-400 uppercase">Ближ. пешком</div>
-                  <div className="font-mono-num mt-0.5 text-base font-bold whitespace-nowrap text-slate-900">
+                <div className="m3e-tonal-tile p-2.5">
+                  <div className="text-[10px] font-semibold text-[#5B6B84] uppercase">Ближ. пешком</div>
+                  <div className="font-mono-num mt-0.5 text-base font-bold whitespace-nowrap text-[#0D1626]">
                     {data.nearest_stop_walk_min !== null ? `${data.nearest_stop_walk_min.toFixed(1)} мин` : "—"}
                   </div>
                 </div>
@@ -305,20 +310,20 @@ export function LocationScorePage({ city, onDataSource }: LocationScorePageProps
                   {data.mode_breakdown.map((mb) => (
                     <span
                       key={mb.transport_mode}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px]"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#F2F6FC] px-3 py-1 text-[11px]"
                     >
                       <ModeBadge mode={mb.transport_mode} compact />
-                      <span className="font-mono-num font-semibold text-slate-800">
+                      <span className="font-mono-num font-bold text-[#0D1626]">
                         {mb.effective_actual_veh_per_hour.toFixed(1)} ТС/ч
                       </span>
-                      <span className="text-slate-400">({mb.unique_routes_cnt})</span>
+                      <span className="text-[#5B6B84]">({mb.unique_routes_cnt})</span>
                     </span>
                   ))}
                 </div>
               )}
             </div>
           ) : (
-            <div className="flex h-full items-center justify-center text-xs text-slate-400">
+            <div className="flex h-full items-center justify-center text-xs text-[#6B7A94]">
               {loading ? "Расчёт доступности..." : "Кликните на карту"}
             </div>
           )}
@@ -326,15 +331,15 @@ export function LocationScorePage({ city, onDataSource }: LocationScorePageProps
       </div>
 
       {/* Reachable Stops Table */}
-      <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-2xs">
-        <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+      <div className="m3e-card overflow-hidden">
+        <div className="flex items-center justify-between border-b border-[#0D1626]/7 px-5 py-3.5">
           <div className="flex items-center gap-2">
-            <Footprints className="h-4 w-4 text-blue-600" />
-            <h3 className="text-sm font-semibold text-slate-900">
+            <Footprints className="h-4 w-4 text-[var(--hue-accent)]" />
+            <h3 className="text-[15px] font-bold tracking-tight text-[#0D1626]">
               Остановки в радиусе {radiusM} м ({data?.stops_in_radius ?? 0})
             </h3>
           </div>
-          <span className="font-mono-num text-xs text-slate-400">
+          <span className="font-mono-num text-xs text-[#5B6B84]">
             {coords.lat.toFixed(5)}, {coords.lon.toFixed(5)}
           </span>
         </div>
@@ -342,20 +347,20 @@ export function LocationScorePage({ city, onDataSource }: LocationScorePageProps
         {data && data.stops.length > 0 ? (
           <div className="max-h-[300px] overflow-auto">
             <table className="w-full border-collapse text-left text-xs">
-              <thead className="sticky top-0 bg-slate-50">
-                <tr className="border-b border-slate-200 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
-                  <th className="py-2.5 pr-3 pl-4">Остановка</th>
+              <thead className="sticky top-0 bg-[#F2F6FC]">
+                <tr className="border-b border-[#0D1626]/8 text-[11px] font-semibold tracking-wide text-[#4A5872] uppercase">
+                  <th className="py-2.5 pr-3 pl-5">Остановка</th>
                   <th className="px-3 py-2.5">Транспорт</th>
                   <th className="px-3 py-2.5 text-right">Пешком</th>
                   <th className="px-3 py-2.5 text-right">Прибытий/ч (факт / план)</th>
                   <th className="px-3 py-2.5 text-right">Лишн. ожид.</th>
-                  <th className="py-2.5 pr-4 pl-3">Маршруты</th>
+                  <th className="py-2.5 pr-5 pl-3">Маршруты</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-[#0D1626]/6">
                 {data.stops.map((s) => (
-                  <tr key={s.stop_id} className="hover:bg-slate-50/70">
-                    <td className="py-2.5 pr-3 pl-4 font-medium text-slate-900">{s.stop_name}</td>
+                  <tr key={s.stop_id} className="hover:bg-[#EDF2FA]/75">
+                    <td className="py-2.5 pr-3 pl-5 font-medium text-[#0D1626]">{s.stop_name}</td>
                     <td className="px-3 py-2.5">
                       <div className="flex flex-wrap gap-1">
                         {s.modes.map((m) => (
@@ -363,23 +368,23 @@ export function LocationScorePage({ city, onDataSource }: LocationScorePageProps
                         ))}
                       </div>
                     </td>
-                    <td className="font-mono-num px-3 py-2.5 text-right text-slate-700">
+                    <td className="font-mono-num px-3 py-2.5 text-right text-[#384760]">
                       <b>{s.walk_time_min.toFixed(1)} мин</b>{" "}
-                      <span className="text-slate-400">({s.distance_m} м)</span>
+                      <span className="text-[#6B7A94]">({s.distance_m} м)</span>
                     </td>
                     <td className="font-mono-num px-3 py-2.5 text-right">
-                      <span className="font-semibold text-slate-900">
+                      <span className="font-semibold text-[#0D1626]">
                         {s.actual_departures_per_hour_peak.toFixed(1)}
                       </span>
                       <span className="mx-1 text-slate-300">/</span>
-                      <span className="text-slate-500">
+                      <span className="text-[#5B6B84]">
                         {s.scheduled_departures_per_hour_peak.toFixed(1)} ТС/ч
                       </span>
                     </td>
-                    <td className="font-mono-num px-3 py-2.5 text-right whitespace-nowrap text-slate-700">
+                    <td className="font-mono-num px-3 py-2.5 text-right whitespace-nowrap text-[#384760]">
                       {fmtSigned(s.stop_ewt_min, 2, " мин")}
                     </td>
-                    <td className="max-w-[240px] truncate py-2.5 pr-4 pl-3 text-[11px] text-slate-500">
+                    <td className="max-w-[240px] truncate py-2.5 pr-5 pl-3 text-[11px] text-[#5B6B84]">
                       {s.routes.slice(0, 10).join(", ")}
                       {s.routes.length > 10 ? ` +${s.routes.length - 10}` : ""}
                     </td>
@@ -389,7 +394,7 @@ export function LocationScorePage({ city, onDataSource }: LocationScorePageProps
             </table>
           </div>
         ) : (
-          <div className="p-8 text-center text-xs text-slate-400">
+          <div className="p-8 text-center text-xs text-[#6B7A94]">
             В радиусе {radiusM} м остановок общественного транспорта не найдено (транспортная пустыня).
             Попробуйте увеличить радиус или выбрать точку на суше.
           </div>

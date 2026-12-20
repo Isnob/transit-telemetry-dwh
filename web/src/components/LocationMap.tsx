@@ -135,12 +135,12 @@ export function LocationMap({ lat, lon, radiusM, stops, onPickPoint }: LocationM
   }, [lat, lon, radiusM, stops]);
 
   return (
-    <div className="isolate relative z-0 h-full min-h-[500px] w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
+    <div className="isolate relative z-0 h-full min-h-[500px] w-full overflow-hidden rounded-[24px] border border-[#0D1626]/8 bg-white shadow-[0_1px_2px_rgba(13,22,38,0.04)]">
       <div ref={containerRef} className="h-full w-full cursor-crosshair" />
-      <div className="pointer-events-none absolute top-3 left-14 z-[400] rounded-lg border border-slate-200/90 bg-white/95 px-3 py-1.5 text-xs font-medium text-slate-700 shadow-xs backdrop-blur-xs">
-        Кликните в любую точку карты для расчёта <span className="font-mono-num text-blue-700">/location-score</span>
+      <div className="pointer-events-none absolute top-3 left-14 z-[400] rounded-full border border-[#0D1626]/8 bg-white/95 px-3.5 py-1.5 text-xs font-medium text-[#1F2D45] shadow-xs backdrop-blur-md">
+        Кликните в любую точку карты для расчёта <span className="font-mono-num text-[var(--hue-accent)]">/location-score</span>
       </div>
-      <div className="pointer-events-none absolute right-3 bottom-3 z-[400] flex flex-wrap items-center gap-2.5 rounded-lg border border-slate-200/90 bg-white/95 px-3 py-1.5 text-[11px] text-slate-600 shadow-xs backdrop-blur-xs">
+      <div className="pointer-events-none absolute right-3 bottom-3 z-[400] flex flex-wrap items-center gap-2.5 rounded-full border border-[#0D1626]/8 bg-white/95 px-3.5 py-1.5 text-[11px] text-[#384760] shadow-xs backdrop-blur-md">
         <span className="inline-flex items-center gap-1">
           <span className="h-2.5 w-2.5 rounded-full bg-[#DC2626]" /> Трамвай
         </span>

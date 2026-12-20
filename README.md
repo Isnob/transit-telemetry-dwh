@@ -186,7 +186,7 @@ cd web && npm run typecheck && npm run build
 ## Структура репозитория
 
 ```text
-DE_DWH_proj/
+transit-telemetry-dwh/
 ├── config/
 │   ├── cities.yaml                  # Декларативная конфигурация городов, bbox и ориентиров
 │   └── trino/                       # Настройки JVM/памяти Trino 468 и Iceberg-каталога

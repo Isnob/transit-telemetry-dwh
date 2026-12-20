@@ -80,6 +80,10 @@ class HourlyPulsePoint(BaseModel):
     valid_headways_cnt: int
 
 
+class HourlyTimelinePoint(HourlyPulsePoint):
+    service_date: str
+
+
 class ModeComparisonRow(BaseModel):
     transport_mode: str
     routes_cnt: int
@@ -186,6 +190,7 @@ class OverviewResponse(BaseModel):
     data_source: DataSourceMeta
     kpis: OverviewKPIs
     hourly_pulse: list[HourlyPulsePoint]
+    hourly_timeline: list[HourlyTimelinePoint] = Field(default_factory=list)
     mode_comparison: list[ModeComparisonRow]
     daily_trend: list[DailyTrendPoint]
     worst_routes: list[RouteSummary]

@@ -64,6 +64,10 @@ export interface HourlyPulsePoint {
   valid_headways_cnt: number;
 }
 
+export interface HourlyTimelinePoint extends HourlyPulsePoint {
+  service_date: string;
+}
+
 export interface ModeComparisonRow {
   transport_mode: TransportMode;
   routes_cnt: number;
@@ -170,6 +174,7 @@ export interface OverviewResponse {
   data_source: DataSourceMeta;
   kpis: OverviewKPIs;
   hourly_pulse: HourlyPulsePoint[];
+  hourly_timeline?: HourlyTimelinePoint[];
   mode_comparison: ModeComparisonRow[];
   daily_trend: DailyTrendPoint[];
   worst_routes: RouteSummary[];

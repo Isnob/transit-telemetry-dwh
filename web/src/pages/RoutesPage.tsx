@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Area,
   Bar,
@@ -39,11 +39,18 @@ import {
 } from "../components/Badges";
 import { InfoPopover } from "../components/InfoPopover";
 import { RouteMap } from "../components/RouteMap";
+import { WavyProgress } from "../components/WavyProgress";
 
 interface RoutesPageProps {
   cityId: string;
   mode: TransportMode | null;
-  initialRoute: { routeId: string; directionId: number } | null;
+  selectedRoute: { routeId: string; directionId: number } | null;
+  onSelectRoute: (routeId: string, directionId: number) => void;
+  onCloseRoute: () => void;
+  gradeFilter: ReliabilityGrade | null;
+  onChangeGradeFilter: (g: ReliabilityGrade | null) => void;
+  searchQuery: string;
+  onChangeSearchQuery: (q: string) => void;
   initialOperatorFilter: string | null;
   onClearOperatorFilter: () => void;
   onDataSource: (meta: DataSourceMeta) => void;
@@ -61,7 +68,13 @@ const HIST_COLORS: Record<string, string> = {
 export function RoutesPage({
   cityId,
   mode,
-  initialRoute,
+  selectedRoute,
+  onSelectRoute,
+  onCloseRoute,
+  gradeFilter,
+  onChangeGradeFilter,
+  searchQuery,
+  onChangeSearchQuery,
   initialOperatorFilter,
   onClearOperatorFilter,
   onDataSource,
@@ -72,28 +85,12 @@ export function RoutesPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [search, setSearch] = useState("");
-  const [grade, setGrade] = useState<ReliabilityGrade | null>(null);
   const [sortBy, setSortBy] = useState<string>("reliability_score");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
 
-  const [selected, setSelected] = useState<{ routeId: string; directionId: number } | null>(initialRoute);
   const [detail, setDetail] = useState<RouteDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [highlightedStopId, setHighlightedStopId] = useState<string | null>(null);
-  const prevCityIdRef = useRef(cityId);
-
-  useEffect(() => {
-    setSelected(initialRoute);
-  }, [initialRoute]);
-
-  useEffect(() => {
-    if (prevCityIdRef.current !== cityId) {
-      prevCityIdRef.current = cityId;
-      setSelected(null);
-      setDetail(null);
-    }
-  }, [cityId]);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -104,9 +101,9 @@ export function RoutesPage({
         cityId,
         {
           mode,
-          grade,
+          grade: gradeFilter,
           operator: initialOperatorFilter,
-          search,
+          search: searchQuery,
           sortBy,
           sortDir,
           limit: 200,
@@ -124,10 +121,10 @@ export function RoutesPage({
       })
       .finally(() => setLoading(false));
     return () => ctrl.abort();
-  }, [cityId, mode, grade, initialOperatorFilter, search, sortBy, sortDir, onDataSource]);
+  }, [cityId, mode, gradeFilter, initialOperatorFilter, searchQuery, sortBy, sortDir, onDataSource]);
 
   useEffect(() => {
-    if (!selected) {
+    if (!selectedRoute) {
       setDetail(null);
       return;
     }
@@ -135,7 +132,7 @@ export function RoutesPage({
     setDetailLoading(true);
     setHighlightedStopId(null);
     api
-      .getRouteDetail(cityId, selected.routeId, selected.directionId, ctrl.signal)
+      .getRouteDetail(cityId, selectedRoute.routeId, selectedRoute.directionId, ctrl.signal)
       .then((res) => {
         setDetail(res);
         onDataSource(res.data_source);
@@ -146,7 +143,7 @@ export function RoutesPage({
       })
       .finally(() => setDetailLoading(false));
     return () => ctrl.abort();
-  }, [cityId, selected, onDataSource]);
+  }, [cityId, selectedRoute?.routeId, selectedRoute?.directionId, onDataSource]);
 
   const toggleSort = (col: string, defaultDir: "asc" | "desc" = "desc") => {
     if (sortBy === col) {
@@ -158,18 +155,18 @@ export function RoutesPage({
   };
 
   // --- ROUTE DEEP-DIVE VIEW ---
-  if (selected) {
+  if (selectedRoute) {
     if (detailLoading || !detail) {
       return (
         <div className="space-y-4">
           <button
             type="button"
-            onClick={() => setSelected(null)}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900"
+            onClick={onCloseRoute}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#EDF2FA] px-3.5 py-1.5 text-xs font-semibold text-[#384760] transition-colors hover:bg-[var(--hue-container)] hover:text-[var(--hue-on-container)]"
           >
             <ArrowLeft className="h-3.5 w-3.5" /> К таблице маршрутов
           </button>
-          <div className="h-96 animate-pulse rounded-xl border border-slate-200 bg-white" />
+          <div className="m3e-card h-96 animate-pulse" />
         </div>
       );
     }
@@ -185,25 +182,22 @@ export function RoutesPage({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
-            onClick={() => setSelected(null)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50"
+            onClick={onCloseRoute}
+            className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#1F2D45] shadow-[0_1px_2px_rgba(13,22,38,0.06)] ring-1 ring-[#0D1626]/8 transition-all hover:bg-[#EDF2FA]"
           >
             <ArrowLeft className="h-3.5 w-3.5" /> Все маршруты
           </button>
 
           {detail.available_directions.length > 1 && (
-            <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-1 text-xs">
-              <RefreshCw className="ml-1.5 h-3.5 w-3.5 text-slate-400" />
+            <div className="m3e-segmented inline-flex items-center gap-1">
+              <RefreshCw className="ml-2 h-3.5 w-3.5 text-[#6B7A94]" />
               {detail.available_directions.map((dir) => (
                 <button
                   key={dir}
                   type="button"
-                  onClick={() => setSelected({ routeId: s.route_id, directionId: dir })}
-                  className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
-                    dir === s.direction_id
-                      ? "bg-slate-900 text-white"
-                      : "text-slate-600 hover:bg-slate-100"
-                  }`}
+                  data-active={dir === s.direction_id}
+                  onClick={() => onSelectRoute(s.route_id, dir)}
+                  className="m3e-segmented-btn"
                 >
                   {dir === 0 ? "Прямое направление (туда)" : "Обратное направление (обратно)"}
                 </button>
@@ -213,33 +207,33 @@ export function RoutesPage({
         </div>
 
         {/* Route Passport Header Card */}
-        <div className="rounded-xl border border-slate-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+        <div className="m3e-card p-5">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="min-w-0 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <RoutePill shortName={s.route_short_name} mode={s.transport_mode} color={s.route_color} />
                 <ModeBadge mode={s.transport_mode} />
                 {s.is_circular && (
-                  <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+                  <span className="rounded-full bg-[var(--hue-container)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--hue-on-container)]">
                     Кольцевой
                   </span>
                 )}
-                <span className="text-xs text-slate-400">ID: {s.route_id}</span>
+                <span className="text-xs text-[#6B7A94]">ID: {s.route_id}</span>
               </div>
-              <h2 className="text-base font-bold text-slate-900">{s.route_long_name}</h2>
-              <p className="text-xs text-slate-500">
-                Перевозчик: <span className="font-medium text-slate-700">{s.operator_name}</span> · Трасса{" "}
-                <span className="font-mono-num font-medium text-slate-700">{fmtNum(s.track_length_km, 2)} км</span> ·{" "}
-                <span className="font-mono-num font-medium text-slate-700">{s.stops_cnt}</span> остановок ·{" "}
-                <span className="font-mono-num font-medium text-slate-700">{fmtInt(s.completed_trips_cnt)}</span> рейсов
+              <h2 className="text-lg font-bold tracking-tight text-[#0D1626]">{s.route_long_name}</h2>
+              <p className="text-xs text-[#4A5872]">
+                Перевозчик: <span className="font-semibold text-[#1F2D45]">{s.operator_name}</span> · Трасса{" "}
+                <span className="font-mono-num font-semibold text-[#1F2D45]">{fmtNum(s.track_length_km, 2)} км</span> ·{" "}
+                <span className="font-mono-num font-semibold text-[#1F2D45]">{s.stops_cnt}</span> остановок ·{" "}
+                <span className="font-mono-num font-semibold text-[#1F2D45]">{fmtInt(s.completed_trips_cnt)}</span> рейсов
               </p>
             </div>
 
             <div className="flex items-center gap-4">
               <div className="text-right">
-                <div className="text-[11px] font-medium text-slate-400 uppercase">Индекс надёжности</div>
+                <div className="text-[11px] font-semibold tracking-wide text-[#5B6B84] uppercase">Индекс надёжности</div>
                 <div className="mt-0.5 flex items-center justify-end gap-2">
-                  <span className="font-mono-num text-3xl font-bold text-slate-900">
+                  <span className="font-mono-num text-3xl font-bold tracking-tight text-[#0D1626]">
                     {s.reliability_score.toFixed(1)}
                   </span>
                   <GradeBadge grade={s.reliability_grade} />
@@ -249,25 +243,22 @@ export function RoutesPage({
           </div>
 
           {/* Transparent 4-Component Score Breakdown */}
-          <div className="mt-5 grid grid-cols-2 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-4">
+          <div className="mt-5 grid grid-cols-2 gap-3 border-t border-[#0D1626]/7 pt-4 sm:grid-cols-4">
             {[
               { label: "Соблюдение (40%)", val: s.score_adherence_component, detail: `Факт: ${fmtNum(s.headway_adherence_pct, 1)}%` },
               { label: "Анти-пачки (25%)", val: s.score_bunching_component, detail: `Пачки: ${fmtNum(s.bunching_rate_pct, 1)}%` },
               { label: "Анти-разрывы (20%)", val: s.score_gap_component, detail: `Разрывы: ${fmtNum(s.gap_rate_pct, 1)}%` },
               { label: "Эффективность EWT (15%)", val: s.score_ewt_component, detail: `EWT: ${fmtSigned(s.ewt_min, 2, " мин")}` },
             ].map((comp) => (
-              <div key={comp.label} className="rounded-lg bg-slate-50/80 p-2.5">
+              <div key={comp.label} className="m3e-tonal-tile p-3">
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-slate-500">{comp.label}</span>
-                  <span className="font-mono-num font-semibold text-slate-800">{comp.val.toFixed(0)}</span>
+                  <span className="text-[#4A5872]">{comp.label}</span>
+                  <span className="font-mono-num font-bold text-[#0D1626]">{comp.val.toFixed(0)}</span>
                 </div>
-                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                  <div
-                    className="h-full rounded-full bg-blue-600"
-                    style={{ width: `${Math.min(100, comp.val)}%` }}
-                  />
+                <div className="mt-2">
+                  <WavyProgress value={comp.val} color="var(--hue-accent)" />
                 </div>
-                <div className="mt-1 text-[11px] text-slate-500">{comp.detail}</div>
+                <div className="mt-1.5 text-[11px] text-[#5B6B84]">{comp.detail}</div>
               </div>
             ))}
           </div>
@@ -306,12 +297,12 @@ export function RoutesPage({
                 help: "Доля фактических интервалов, для которых найден точный плановый интервал в GTFS.",
               },
             ].map((m) => (
-              <div key={m.k} className="rounded-lg border border-slate-100 px-3 py-2">
-                <div className="flex items-center justify-between gap-1 text-[11px] text-slate-400">
+              <div key={m.k} className="m3e-tonal-tile px-3 py-2.5">
+                <div className="flex items-center justify-between gap-1 text-[11px] text-[#5B6B84]">
                   <span className="truncate">{m.k}</span>
                   <InfoPopover title={m.k} description={m.help} />
                 </div>
-                <div className="font-mono-num mt-0.5 text-xs font-semibold text-slate-900">{m.v}</div>
+                <div className="font-mono-num mt-0.5 text-xs font-bold text-[#0D1626]">{m.v}</div>
               </div>
             ))}
           </div>
@@ -319,13 +310,13 @@ export function RoutesPage({
 
         {/* Map + Headway Distribution */}
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
-          <div className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] xl:col-span-2">
+          <div className="m3e-card p-5 xl:col-span-2">
             <div className="mb-3 flex items-center justify-between">
               <div>
-                <h3 className="text-sm font-semibold text-slate-900">
+                <h3 className="text-[15px] font-bold tracking-tight text-[#0D1626]">
                   География трассы и скорости по перегонам
                 </h3>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-[#4A5872]">
                   Реальная геометрия GTFS · наведите на перегон или остановку для диагностики
                 </p>
               </div>
@@ -339,10 +330,10 @@ export function RoutesPage({
             />
           </div>
 
-          <div className="flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="m3e-card flex flex-col justify-between p-5">
             <div>
-              <h3 className="text-sm font-semibold text-slate-900">Распределение интервалов</h3>
-              <p className="mt-0.5 text-xs text-slate-500">
+              <h3 className="text-[15px] font-bold tracking-tight text-[#0D1626]">Распределение интервалов</h3>
+              <p className="mt-0.5 text-xs text-[#4A5872]">
                 Отношение фактического интервала к плановому (actual / scheduled)
               </p>
               <div className="mt-3 h-[240px] w-full">
@@ -363,13 +354,13 @@ export function RoutesPage({
                       tickLine={false}
                     />
                     <Tooltip
-                      contentStyle={{ borderRadius: "10px", border: "1px solid #E2E8F0", fontSize: "12px" }}
+                      contentStyle={{ borderRadius: "14px", border: "1px solid #E2E8F0", fontSize: "12px" }}
                       formatter={(val: number, _name, item) => [
                         `${val.toFixed(1)}% (${fmtInt(item.payload.count)} набл.)`,
                         "Доля",
                       ]}
                     />
-                    <Bar dataKey="share_pct" radius={[0, 4, 4, 0]} barSize={20} isAnimationActive={false}>
+                    <Bar dataKey="share_pct" radius={[0, 6, 6, 0]} barSize={20} isAnimationActive={false}>
                       {detail.headway_distribution.map((entry) => (
                         <Cell key={entry.bucket} fill={HIST_COLORS[entry.status] ?? "#64748B"} />
                       ))}
@@ -378,22 +369,22 @@ export function RoutesPage({
                 </ResponsiveContainer>
               </div>
             </div>
-            <p className="rounded-lg bg-slate-50 p-2.5 text-[11px] leading-relaxed text-slate-600">
+            <p className="m3e-tonal-tile p-3 text-[11px] leading-relaxed text-[#4A5872]">
               Пороги классификации:{" "}
-              <span className="font-mono-num font-semibold">&lt;0.5×</span> — пачка,{" "}
-              <span className="font-mono-num font-semibold">0.75–1.25×</span> — целевой коридор,{" "}
-              <span className="font-mono-num font-semibold">&gt;1.5×</span> — разрыв.
+              <span className="font-mono-num font-semibold text-[#0D1626]">&lt;0.5×</span> — пачка,{" "}
+              <span className="font-mono-num font-semibold text-[#0D1626]">0.75–1.25×</span> — целевой коридор,{" "}
+              <span className="font-mono-num font-semibold text-[#0D1626]">&gt;1.5×</span> — разрыв.
             </p>
           </div>
         </div>
 
         {/* Signature 1D-Linearization Snowball Profile + Hourly Profile */}
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-          <div className="rounded-xl border border-slate-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="m3e-card p-5">
             <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
               <div>
                 <div className="flex items-center gap-1.5">
-                  <h3 className="text-sm font-semibold text-slate-900">
+                  <h3 className="text-[15px] font-bold tracking-tight text-[#0D1626]">
                     Как сбивается график по ходу маршрута (от старта к финишу)
                   </h3>
                   <InfoPopover
@@ -402,11 +393,11 @@ export function RoutesPage({
                     description="Ось X — доля пройденного пути от начальной остановки (0%) до конечной (100%). Если машина задерживается в начале, на следующих остановках скапливается больше пассажиров и сзади её догоняет следующая («паровозик»). Нажмите на точку, чтобы подсветить остановку на карте."
                   />
                 </div>
-                <p className="mt-0.5 text-xs text-slate-500">
+                <p className="mt-0.5 text-xs text-[#4A5872]">
                   Рост лишнего ожидания (EWT) и «паровозиков» вдоль трассы · клик подсветит остановку на карте
                 </p>
               </div>
-              <div className="flex items-center gap-3 text-[11px] text-slate-500">
+              <div className="flex items-center gap-3 text-[11px] text-[#5B6B84]">
                 <span className="inline-flex items-center gap-1">
                   <span className="h-2.5 w-2.5 rounded-full bg-blue-600" /> EWT (мин)
                 </span>
@@ -439,7 +430,7 @@ export function RoutesPage({
                   <YAxis yAxisId="left" unit=" мин" width={54} tick={{ fontSize: 11, fill: "#64748B" }} axisLine={false} tickLine={false} />
                   <YAxis yAxisId="right" orientation="right" unit="%" width={42} tick={{ fontSize: 11, fill: "#64748B" }} axisLine={false} tickLine={false} />
                   <Tooltip
-                    contentStyle={{ borderRadius: "10px", border: "1px solid #E2E8F0", fontSize: "12px" }}
+                    contentStyle={{ borderRadius: "14px", border: "1px solid #E2E8F0", fontSize: "12px" }}
                     labelFormatter={(_v, payload) => {
                       const pt = payload?.[0]?.payload;
                       return pt ? `#${pt.stop_order} ${pt.stop_name} (${Math.round(pt.stop_pos * 100)}%)` : "";
@@ -475,15 +466,15 @@ export function RoutesPage({
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="m3e-card p-5">
             <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
               <div>
-                <h3 className="text-sm font-semibold text-slate-900">Почасовой профиль интервалов</h3>
-                <p className="mt-0.5 text-xs text-slate-500">
+                <h3 className="text-[15px] font-bold tracking-tight text-[#0D1626]">Почасовой профиль интервалов</h3>
+                <p className="mt-0.5 text-xs text-[#4A5872]">
                   Фактический и плановый интервал по наблюдаемым часам + лишнее ожидание (EWT)
                 </p>
               </div>
-              <div className="flex items-center gap-3 text-[11px] text-slate-500">
+              <div className="flex items-center gap-3 text-[11px] text-[#5B6B84]">
                 <span className="inline-flex items-center gap-1">
                   <span className="h-0.5 w-3.5 bg-blue-700" /> Факт
                 </span>
@@ -497,7 +488,18 @@ export function RoutesPage({
             </div>
             <div className="h-[250px] w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart data={detail.hourly_profile} margin={{ top: 8, right: 12, left: -4, bottom: 0 }}>
+                <ComposedChart
+                  data={Array.from({ length: 24 }, (_, hour) => {
+                    const pt = detail.hourly_profile.find((h) => h.local_hour === hour);
+                    return {
+                      local_hour: hour,
+                      avg_actual_headway_min: pt?.avg_actual_headway_min ?? null,
+                      avg_scheduled_headway_min: pt?.avg_scheduled_headway_min ?? null,
+                      ewt_min: pt?.ewt_min ?? null,
+                    };
+                  })}
+                  margin={{ top: 8, right: 12, left: -4, bottom: 0 }}
+                >
                   <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                   <XAxis
                     dataKey="local_hour"
@@ -508,7 +510,7 @@ export function RoutesPage({
                   />
                   <YAxis width={54} tick={{ fontSize: 11, fill: "#64748B" }} axisLine={false} tickLine={false} unit=" мин" />
                   <Tooltip
-                    contentStyle={{ borderRadius: "10px", border: "1px solid #E2E8F0", fontSize: "12px" }}
+                    contentStyle={{ borderRadius: "14px", border: "1px solid #E2E8F0", fontSize: "12px" }}
                     labelFormatter={(h) => `${String(h).padStart(2, "0")}:00 – ${String(h).padStart(2, "0")}:59`}
                     formatter={(val: number, name: string) => {
                       const map: Record<string, string> = {
@@ -520,8 +522,8 @@ export function RoutesPage({
                     }}
                   />
                   <Bar dataKey="ewt_min" fill="#F59E0B" opacity={0.75} barSize={10} radius={[3, 3, 0, 0]} name="ewt_min" isAnimationActive={false} />
-                  <Line type="monotone" dataKey="avg_actual_headway_min" stroke="#1D4ED8" strokeWidth={2.2} dot={{ r: 3, fill: "#1D4ED8" }} name="avg_actual_headway_min" isAnimationActive={false} />
-                  <Line type="monotone" dataKey="avg_scheduled_headway_min" stroke="#64748B" strokeWidth={1.6} strokeDasharray="4 4" dot={{ r: 2.5, fill: "#64748B" }} name="avg_scheduled_headway_min" isAnimationActive={false} />
+                  <Line type="monotone" dataKey="avg_actual_headway_min" connectNulls={false} stroke="#1D4ED8" strokeWidth={2.2} dot={{ r: 3, fill: "#1D4ED8" }} name="avg_actual_headway_min" isAnimationActive={false} />
+                  <Line type="monotone" dataKey="avg_scheduled_headway_min" connectNulls={false} stroke="#64748B" strokeWidth={1.6} strokeDasharray="4 4" dot={{ r: 2.5, fill: "#64748B" }} name="avg_scheduled_headway_min" isAnimationActive={false} />
                 </ComposedChart>
               </ResponsiveContainer>
             </div>
@@ -529,42 +531,42 @@ export function RoutesPage({
         </div>
 
         {/* Slowest Segments of This Route */}
-        <div className="rounded-xl border border-slate-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-          <h3 className="text-sm font-semibold text-slate-900">Самые медленные перегоны маршрута</h3>
-          <p className="mt-0.5 text-xs text-slate-500">
+        <div className="m3e-card p-5">
+          <h3 className="text-[15px] font-bold tracking-tight text-[#0D1626]">Самые медленные перегоны маршрута</h3>
+          <p className="mt-0.5 text-xs text-[#4A5872]">
             Нажмите на перегон, чтобы открыть его на общегородской карте заторов
           </p>
           <div className="mt-3 overflow-x-auto">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-slate-200 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
-                  <th className="py-2 pr-3">Перегон</th>
-                  <th className="px-3 py-2 text-right">Дист.</th>
-                  <th className="px-3 py-2 text-right">Скорость (обычн. / пик)</th>
-                  <th className="px-3 py-2 text-right">Замедление (TTI)</th>
-                  <th className="px-3 py-2 text-right">Разброс (BTI)</th>
-                  <th className="px-3 py-2 text-right">Потеря времени</th>
-                  <th className="pl-3 py-2">Статус</th>
+                <tr className="border-b border-[#0D1626]/8 text-[11px] font-semibold tracking-wide text-[#4A5872] uppercase">
+                  <th className="py-2.5 pr-3">Перегон</th>
+                  <th className="px-3 py-2.5 text-right">Дист.</th>
+                  <th className="px-3 py-2.5 text-right">Скорость (обычн. / пик)</th>
+                  <th className="px-3 py-2.5 text-right">Замедление (TTI)</th>
+                  <th className="px-3 py-2.5 text-right">Разброс (BTI)</th>
+                  <th className="px-3 py-2.5 text-right">Потеря времени</th>
+                  <th className="pl-3 py-2.5">Статус</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-[#0D1626]/6">
                 {slowestSegs.map((seg) => (
                   <tr
                     key={`${seg.from_stop_id}:${seg.to_stop_id}`}
                     onClick={() => onOpenBottleneck(seg)}
-                    className="cursor-pointer transition-colors hover:bg-slate-50"
+                    className="cursor-pointer transition-colors hover:bg-[#EDF2FA]/75"
                   >
-                    <td className="py-2.5 pr-3 font-medium text-slate-900">
+                    <td className="py-2.5 pr-3 font-medium text-[#0D1626]">
                       {seg.from_stop_name} → {seg.to_stop_name}
                     </td>
-                    <td className="font-mono-num px-3 py-2.5 text-right text-slate-600">{seg.dist_m} м</td>
-                    <td className="font-mono-num px-3 py-2.5 text-right font-semibold text-slate-900">
+                    <td className="font-mono-num px-3 py-2.5 text-right text-[#4A5872]">{seg.dist_m} м</td>
+                    <td className="font-mono-num px-3 py-2.5 text-right font-semibold text-[#0D1626]">
                       {seg.median_speed_kmh.toFixed(1)} / {seg.peak_median_speed_kmh?.toFixed(1) ?? "—"} км/ч
                     </td>
-                    <td className="font-mono-num px-3 py-2.5 text-right text-slate-700">
+                    <td className="font-mono-num px-3 py-2.5 text-right text-[#384760]">
                       {seg.travel_time_index.toFixed(2)}×
                     </td>
-                    <td className="font-mono-num px-3 py-2.5 text-right text-slate-700">
+                    <td className="font-mono-num px-3 py-2.5 text-right text-[#384760]">
                       {seg.buffer_time_index.toFixed(2)}
                     </td>
                     <td className="font-mono-num px-3 py-2.5 text-right text-red-700">
@@ -587,26 +589,25 @@ export function RoutesPage({
   return (
     <div className="space-y-4">
       {/* Search + Grade filters */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/90 bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+      <div className="m3e-card flex flex-wrap items-center justify-between gap-3 p-3.5">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-[#6B7A94]" />
             <input
               type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              value={searchQuery}
+              onChange={(e) => onChangeSearchQuery(e.target.value)}
               placeholder="Номер, название или перевозчик..."
-              className="w-64 rounded-lg border border-slate-200 bg-slate-50/70 py-1.5 pr-3 pl-8 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-hidden"
+              className="w-64 rounded-full border border-[#0D1626]/10 bg-[#F2F6FC] py-1.5 pr-3.5 pl-9 text-xs text-[#0D1626] placeholder:text-[#6B7A94] focus:border-[var(--hue-accent)] focus:bg-white focus:outline-hidden"
             />
           </div>
 
-          <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+          <div className="m3e-segmented">
             <button
               type="button"
-              onClick={() => setGrade(null)}
-              className={`rounded-md px-2 py-1 font-medium ${
-                grade === null ? "bg-white text-slate-900 shadow-2xs" : "text-slate-500"
-              }`}
+              data-active={gradeFilter === null}
+              onClick={() => onChangeGradeFilter(null)}
+              className="m3e-segmented-btn"
             >
               Все классы
             </button>
@@ -614,10 +615,9 @@ export function RoutesPage({
               <button
                 key={g}
                 type="button"
-                onClick={() => setGrade(grade === g ? null : g)}
-                className={`font-mono-num rounded-md px-2 py-1 font-semibold ${
-                  grade === g ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-white"
-                }`}
+                data-active={gradeFilter === g}
+                onClick={() => onChangeGradeFilter(gradeFilter === g ? null : g)}
+                className="m3e-segmented-btn font-mono-num"
               >
                 {g}
               </button>
@@ -625,7 +625,7 @@ export function RoutesPage({
           </div>
 
           {initialOperatorFilter && (
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-800">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--hue-container)] px-3 py-1 text-xs font-semibold text-[var(--hue-on-container)]">
               Перевозчик: {initialOperatorFilter}
               <button type="button" onClick={onClearOperatorFilter} aria-label="Сбросить фильтр перевозчика">
                 <X className="h-3.5 w-3.5" />
@@ -634,66 +634,66 @@ export function RoutesPage({
           )}
         </div>
 
-        <span className="text-xs text-slate-500">
-          Найдено: <span className="font-mono-num font-semibold text-slate-800">{total}</span> направлений
+        <span className="text-xs text-[#4A5872]">
+          Найдено: <span className="font-mono-num font-bold text-[#0D1626]">{total}</span> направлений
         </span>
       </div>
 
       {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-700">{error}</div>
+        <div className="m3e-card border-red-200 bg-red-50/90 p-4 text-xs text-red-800">{error}</div>
       )}
 
       {/* Scorecard Table */}
-      <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+      <div className="m3e-card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-xs">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/80 text-[10.5px] font-semibold tracking-wide text-slate-500 uppercase">
-                <th className="py-3 pr-2 pl-3 whitespace-nowrap">
-                  <button type="button" onClick={() => toggleSort("route_short_name", "asc")} className="inline-flex items-center gap-1 uppercase hover:text-slate-900">
+              <tr className="border-b border-[#0D1626]/8 bg-[#F2F6FC] text-[10.5px] font-semibold tracking-wide text-[#4A5872] uppercase">
+                <th className="py-3 pr-2 pl-4 whitespace-nowrap">
+                  <button type="button" onClick={() => toggleSort("route_short_name", "asc")} className="inline-flex items-center gap-1 uppercase hover:text-[#0D1626]">
                     Маршрут <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
                 <th className="px-1.5 py-3 whitespace-nowrap">Перевозчик</th>
                 <th className="px-1.5 py-3 text-right whitespace-nowrap">
-                  <button type="button" onClick={() => toggleSort("reliability_score", "asc")} className="inline-flex items-center gap-1 uppercase hover:text-slate-900">
+                  <button type="button" onClick={() => toggleSort("reliability_score", "asc")} className="inline-flex items-center gap-1 uppercase hover:text-[#0D1626]">
                     Надёжн. <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
                 <th className="px-1.5 py-3 text-right whitespace-nowrap">
-                  <button type="button" onClick={() => toggleSort("ewt_min", "desc")} className="inline-flex items-center gap-1 uppercase hover:text-slate-900" title="Excess Wait Time — лишнее время ожидания сверх расписания">
+                  <button type="button" onClick={() => toggleSort("ewt_min", "desc")} className="inline-flex items-center gap-1 uppercase hover:text-[#0D1626]" title="Excess Wait Time — лишнее время ожидания сверх расписания">
                     Лишн. ож. <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
                 <th className="px-1.5 py-3 text-right whitespace-nowrap">
-                  <button type="button" onClick={() => toggleSort("headway_adherence_pct", "asc")} className="inline-flex items-center gap-1 uppercase hover:text-slate-900" title="Доля прибытий в допуске ±25% (или ±90 сек)">
+                  <button type="button" onClick={() => toggleSort("headway_adherence_pct", "asc")} className="inline-flex items-center gap-1 uppercase hover:text-[#0D1626]" title="Доля прибытий в допуске ±25% (или ±90 сек)">
                     В графике <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
                 <th className="px-1.5 py-3 text-right whitespace-nowrap">
-                  <button type="button" onClick={() => toggleSort("bunching_rate_pct", "desc")} className="inline-flex items-center gap-1 uppercase hover:text-slate-900" title="Доля «паровозиков» (<0.5×) и разрывов (>1.5×)">
+                  <button type="button" onClick={() => toggleSort("bunching_rate_pct", "desc")} className="inline-flex items-center gap-1 uppercase hover:text-[#0D1626]" title="Доля «паровозиков» (<0.5×) и разрывов (>1.5×)">
                     Пачки / Разр. <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
                 <th className="px-1.5 py-3 text-right whitespace-nowrap">Интервал (мин)</th>
                 <th className="px-1.5 py-3 text-right whitespace-nowrap">
-                  <button type="button" onClick={() => toggleSort("commercial_speed_kmh", "asc")} className="inline-flex items-center gap-1 uppercase hover:text-slate-900">
+                  <button type="button" onClick={() => toggleSort("commercial_speed_kmh", "asc")} className="inline-flex items-center gap-1 uppercase hover:text-[#0D1626]">
                     Скорость <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
-                <th className="py-3 pr-3 pl-1.5 text-right whitespace-nowrap">Рейсы</th>
+                <th className="py-3 pr-4 pl-1.5 text-right whitespace-nowrap">Рейсы</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-[#0D1626]/6">
               {loading && routes.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-10 text-center text-slate-400">
+                  <td colSpan={9} className="py-10 text-center text-[#6B7A94]">
                     Загрузка паспортов маршрутов...
                   </td>
                 </tr>
               ) : routes.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-10 text-center text-slate-400">
+                  <td colSpan={9} className="py-10 text-center text-[#6B7A94]">
                     По заданным фильтрам маршруты не найдены.
                   </td>
                 </tr>
@@ -701,17 +701,17 @@ export function RoutesPage({
                 routes.map((r) => (
                   <tr
                     key={`${r.route_id}:${r.direction_id}`}
-                    onClick={() => setSelected({ routeId: r.route_id, directionId: r.direction_id })}
-                    className="group cursor-pointer transition-colors hover:bg-blue-50/40"
+                    onClick={() => onSelectRoute(r.route_id, r.direction_id)}
+                    className="group cursor-pointer transition-colors hover:bg-[#EDF2FA]/75"
                   >
-                    <td className="py-2.5 pr-2 pl-3">
+                    <td className="py-2.5 pr-2 pl-4">
                       <div className="flex items-center gap-2">
                         <RoutePill shortName={r.route_short_name} mode={r.transport_mode} color={r.route_color} />
                         <div className="min-w-0 max-w-[162px]">
-                          <div className="truncate font-semibold text-slate-900 group-hover:text-blue-700" title={r.route_long_name}>
+                          <div className="truncate font-semibold text-[#0D1626] group-hover:text-[var(--hue-accent)]" title={r.route_long_name}>
                             {r.route_long_name}
                           </div>
-                          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400">
+                          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#6B7A94]">
                             <span>{fmtDirectionLabel(r.direction_id)}</span>
                             <span>·</span>
                             <span>{fmtNum(r.track_length_km, 1)} км</span>
@@ -722,35 +722,35 @@ export function RoutesPage({
                         </div>
                       </div>
                     </td>
-                    <td className="max-w-[116px] truncate px-1.5 py-2.5 text-slate-600" title={r.operator_name}>
+                    <td className="max-w-[116px] truncate px-1.5 py-2.5 text-[#384760]" title={r.operator_name}>
                       {r.operator_name}
                     </td>
                     <td className="px-1.5 py-2.5 text-right whitespace-nowrap">
                       <GradeBadge grade={r.reliability_grade} score={r.reliability_score} />
                     </td>
-                    <td className="font-mono-num px-1.5 py-2.5 text-right font-semibold whitespace-nowrap text-slate-800">
+                    <td className="font-mono-num px-1.5 py-2.5 text-right font-semibold whitespace-nowrap text-[#1F2D45]">
                       <span className={(r.ewt_min ?? 0) >= 2.0 ? "text-red-700" : (r.ewt_min ?? 0) >= 1.2 ? "text-amber-700" : "text-emerald-700"}>
                         {fmtSigned(r.ewt_min, 2, " мин")}
                       </span>
                     </td>
-                    <td className="font-mono-num px-1.5 py-2.5 text-right whitespace-nowrap text-slate-700">
+                    <td className="font-mono-num px-1.5 py-2.5 text-right whitespace-nowrap text-[#384760]">
                       {fmtNum(r.headway_adherence_pct, 1)}%
                     </td>
-                    <td className="font-mono-num px-1.5 py-2.5 text-right whitespace-nowrap text-slate-600">
+                    <td className="font-mono-num px-1.5 py-2.5 text-right whitespace-nowrap text-[#4A5872]">
                       <span className="text-red-700">{fmtNum(r.bunching_rate_pct, 1)}%</span>
                       <span className="mx-0.5 text-slate-300">/</span>
                       <span className="text-amber-700">{fmtNum(r.gap_rate_pct, 1)}%</span>
                     </td>
-                    <td className="font-mono-num px-1.5 py-2.5 text-right whitespace-nowrap text-slate-600" title="Фактический / плановый интервал (мин)">
+                    <td className="font-mono-num px-1.5 py-2.5 text-right whitespace-nowrap text-[#4A5872]" title="Фактический / плановый интервал (мин)">
                       {fmtNum(r.avg_actual_headway_min, 1)} / {fmtNum(r.avg_scheduled_headway_min, 1)}
                     </td>
-                    <td className="font-mono-num px-1.5 py-2.5 text-right whitespace-nowrap text-slate-700">
+                    <td className="font-mono-num px-1.5 py-2.5 text-right whitespace-nowrap text-[#384760]">
                       {fmtNum(r.commercial_speed_kmh, 1)} км/ч
                     </td>
-                    <td className="font-mono-num py-2.5 pr-3 pl-1.5 text-right whitespace-nowrap text-slate-600">
+                    <td className="font-mono-num py-2.5 pr-4 pl-1.5 text-right whitespace-nowrap text-[#4A5872]">
                       <div className="inline-flex items-center gap-1">
                         <span>{fmtInt(r.completed_trips_cnt)}</span>
-                        <ChevronRight className="h-3.5 w-3.5 text-slate-300 group-hover:text-blue-600" />
+                        <ChevronRight className="h-3.5 w-3.5 text-[#8A97AE] group-hover:text-[var(--hue-accent)]" />
                       </div>
                     </td>
                   </tr>

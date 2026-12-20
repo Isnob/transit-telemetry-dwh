@@ -126,9 +126,9 @@ export function RouteMap({
   }, [trackCoords, stops, segments, highlightedStopId, onSelectStop]);
 
   return (
-    <div className="isolate relative z-0 h-[330px] w-full overflow-hidden rounded-xl border border-slate-200">
+    <div className="isolate relative z-0 h-[330px] w-full overflow-hidden rounded-[22px] border border-[#0D1626]/8">
       <div ref={containerRef} className="h-full w-full" />
-      <div className="pointer-events-none absolute right-3 bottom-3 z-[400] flex flex-wrap items-center gap-2 rounded-lg border border-slate-200/90 bg-white/95 px-2.5 py-1.5 text-[11px] text-slate-600 shadow-xs backdrop-blur-xs">
+      <div className="pointer-events-none absolute right-3 bottom-3 z-[400] flex flex-wrap items-center gap-2 rounded-full border border-[#0D1626]/8 bg-white/95 px-3 py-1.5 text-[11px] text-[#384760] shadow-xs backdrop-blur-md">
         <span className="font-medium text-slate-500">Скорость:</span>
         <span className="inline-flex items-center gap-1">
           <span className="h-2 w-2 rounded-full bg-[#DC2626]" /> &lt;8.5

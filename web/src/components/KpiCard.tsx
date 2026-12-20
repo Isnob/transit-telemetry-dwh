@@ -15,12 +15,20 @@ interface KpiCardProps {
   accent?: "default" | "emerald" | "amber" | "red" | "blue";
 }
 
-const ACCENT_TOP: Record<NonNullable<KpiCardProps["accent"]>, string> = {
-  default: "bg-slate-200",
-  emerald: "bg-emerald-500",
-  amber: "bg-amber-500",
-  red: "bg-red-500",
-  blue: "bg-blue-600",
+const ACCENT_DOT: Record<NonNullable<KpiCardProps["accent"]>, string> = {
+  default: "bg-slate-400",
+  emerald: "bg-[#0B875B]",
+  amber: "bg-[#D97706]",
+  red: "bg-[#D93025]",
+  blue: "bg-[#1A56DB]",
+};
+
+const ACCENT_SURFACE: Record<NonNullable<KpiCardProps["accent"]>, string> = {
+  default: "bg-white",
+  emerald: "bg-gradient-to-br from-white via-white to-[#ECFBF3]/70",
+  amber: "bg-gradient-to-br from-white via-white to-[#FEF6E7]/75",
+  red: "bg-gradient-to-br from-white via-white to-[#FDEEEC]/75",
+  blue: "bg-gradient-to-br from-white via-white to-[#EDF4FF]/80",
 };
 
 export function KpiCard({
@@ -33,10 +41,14 @@ export function KpiCard({
   accent = "default",
 }: KpiCardProps) {
   return (
-    <div className="relative flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-shadow hover:shadow-[0_4px_12px_rgba(15,23,42,0.06)]">
-      <div className={`absolute inset-x-0 top-0 h-[3px] rounded-t-xl ${ACCENT_TOP[accent]}`} />
+    <div
+      className={`m3e-card m3e-card-interactive relative flex flex-col justify-between p-5 ${ACCENT_SURFACE[accent]}`}
+    >
       <div className="flex items-start justify-between gap-2">
-        <span className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">{label}</span>
+        <span className="inline-flex items-center gap-2 text-[11px] font-semibold tracking-wide text-[#4A5872] uppercase">
+          <span className={`h-2 w-2 rounded-full ${ACCENT_DOT[accent]}`} />
+          <span>{label}</span>
+        </span>
         {help && (
           <InfoPopover
             title={label}
@@ -47,13 +59,15 @@ export function KpiCard({
         )}
       </div>
 
-      <div className="mt-2.5 flex items-baseline gap-1.5">
-        <span className="font-mono-num text-2xl font-bold tracking-tight text-slate-900">{value}</span>
-        {unit && <span className="text-sm font-medium text-slate-500">{unit}</span>}
+      <div className="mt-3 flex items-baseline gap-1.5">
+        <span className="font-mono-num text-[28px] leading-none font-bold tracking-tight text-[#0D1626]">
+          {value}
+        </span>
+        {unit && <span className="text-sm font-semibold text-[#5B6B85]">{unit}</span>}
         {badge && <div className="ml-auto">{badge}</div>}
       </div>
 
-      {subtitle && <p className="mt-2 text-xs leading-relaxed text-slate-500">{subtitle}</p>}
+      {subtitle && <p className="mt-3 text-xs leading-relaxed text-[#5B6B85]">{subtitle}</p>}
     </div>
   );
 }

@@ -2,68 +2,93 @@ import { useCallback, useEffect, useState } from "react";
 import { Menu } from "lucide-react";
 import { api } from "./lib/api";
 import { cityDisplayRu, getModeMeta } from "./lib/format";
+import { type CarriersTab, type NavSection, useAppRouter } from "./lib/router";
 import type {
+  BottleneckClass,
   BottleneckSegment,
   CityInfo,
   DataSourceMeta,
   DayType,
+  ReliabilityGrade,
   TransportMode,
 } from "./types/api";
-import { type NavSection, Sidebar } from "./components/Sidebar";
+import { Sidebar } from "./components/Sidebar";
 import { OverviewPage } from "./pages/OverviewPage";
 import { RoutesPage } from "./pages/RoutesPage";
 import { BottlenecksPage } from "./pages/BottlenecksPage";
 import { LocationScorePage } from "./pages/LocationScorePage";
 import { CarriersHealthPage } from "./pages/CarriersHealthPage";
 
-const SECTION_META: Record<NavSection, { title: string; subtitle: string; showModeFilter: boolean; showDayFilter: boolean }> = {
+const SECTION_META: Record<
+  NavSection,
+  {
+    title: string;
+    subtitle: string;
+    hue: "blue" | "indigo" | "coral" | "emerald" | "violet";
+    showModeFilter: boolean;
+    showDayFilter: boolean;
+  }
+> = {
   overview: {
     title: "Обзор транспортной сети",
     subtitle: "Надёжность интервалов, лишнее время ожидания пассажиров и динамика по часам и дням",
+    hue: "blue",
     showModeFilter: true,
     showDayFilter: true,
   },
   routes: {
     title: "Паспорта и надёжность маршрутов",
     subtitle: "Сравнительный рейтинг маршрутов, реальные трассы на карте и деградация графика от старта к финишу",
+    hue: "indigo",
     showModeFilter: true,
     showDayFilter: false,
   },
   bottlenecks: {
     title: "Узкие перегоны и заторы",
     subtitle: "Карта медленных участков: фактическая скорость, замедление в пробках и непредсказуемость времени проезда",
+    hue: "coral",
     showModeFilter: true,
     showDayFilter: false,
   },
   location: {
     title: "Оценка транспортной доступности",
     subtitle: "Анализ любой точки на карте: реальный подвоз vs расписание, пешее время и API для интеграций",
+    hue: "emerald",
     showModeFilter: false,
     showDayFilter: false,
   },
   carriers: {
     title: "Перевозчики (SLA) и здоровье DWH",
     subtitle: "Выполнение нормативов регулярности перевозчиками, свежесть телеметрии и методика расчётов",
+    hue: "violet",
     showModeFilter: true,
     showDayFilter: false,
   },
 };
 
 export function App() {
+  const { routeState, navigate } = useAppRouter();
   const [cities, setCities] = useState<CityInfo[]>([]);
-  const [activeCityId, setActiveCityId] = useState<string>("spb");
-  const [activeSection, setActiveSection] = useState<NavSection>("overview");
-  const [mode, setMode] = useState<TransportMode | null>(null);
-  const [dayType, setDayType] = useState<DayType | null>(null);
   const [dataSource, setDataSource] = useState<DataSourceMeta | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
+  const [selectedBottleneckObj, setSelectedBottleneckObj] = useState<BottleneckSegment | null>(null);
+  const [motionMode, setMotionMode] = useState<"expressive" | "calm">(() => {
+    try {
+      return window.localStorage.getItem("tp_motion_mode") === "calm" ? "calm" : "expressive";
+    } catch {
+      return "expressive";
+    }
+  });
 
-  // Cross-view deep-link state
-  const [selectedRoute, setSelectedRoute] = useState<{ routeId: string; directionId: number } | null>(null);
-  const [selectedBottleneck, setSelectedBottleneck] = useState<BottleneckSegment | null>(null);
-  const [operatorFilter, setOperatorFilter] = useState<string | null>(null);
-  const [carriersTab, setCarriersTab] = useState<"sla" | "health">("sla");
+  useEffect(() => {
+    document.body.dataset.motion = motionMode;
+    try {
+      window.localStorage.setItem("tp_motion_mode", motionMode);
+    } catch {
+      // ignore storage errors
+    }
+  }, [motionMode]);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -71,8 +96,8 @@ export function App() {
       .getCities(ctrl.signal)
       .then((list) => {
         setCities(list);
-        if (list.length > 0 && !list.some((c) => c.city_id === activeCityId)) {
-          setActiveCityId(list[0].city_id);
+        if (list.length > 0 && !list.some((c) => c.city_id === routeState.cityId)) {
+          navigate({ cityId: list[0].city_id }, { replace: true });
         }
       })
       .catch((err: unknown) => {
@@ -82,102 +107,209 @@ export function App() {
     return () => ctrl.abort();
   }, []);
 
-  const activeCity = cities.find((c) => c.city_id === activeCityId) ?? cities[0] ?? null;
+  const activeCity = cities.find((c) => c.city_id === routeState.cityId) ?? cities[0] ?? null;
+  const activeSection = routeState.section;
+  const sectionMeta = SECTION_META[activeSection];
 
-  // Сбрасываем неактуальный mode-фильтр при переключении города (напр., trolley -> Tampere без троллейбусов)
+  // Keep browser tab & history title synced with current subpage
+  useEffect(() => {
+    const cityLabel = activeCity ? cityDisplayRu(activeCity.city_id, activeCity.display_name) : routeState.cityId.toUpperCase();
+    let pageTitle = sectionMeta.title;
+    if (activeSection === "routes" && routeState.routeId) {
+      pageTitle = `Маршрут ${routeState.routeId}`;
+    } else if (activeSection === "carriers" && routeState.carriersTab === "health") {
+      pageTitle = "Здоровье DWH и формулы";
+    }
+    document.title = `${pageTitle} — ${cityLabel} · TransitPulse`;
+  }, [activeCity, activeSection, routeState.cityId, routeState.routeId, routeState.carriersTab, sectionMeta.title]);
+
   const handleSelectCity = useCallback(
     (nextCityId: string) => {
-      setActiveCityId(nextCityId);
-      setSelectedRoute(null);
-      setSelectedBottleneck(null);
-      setOperatorFilter(null);
       const nextCity = cities.find((c) => c.city_id === nextCityId);
-      if (nextCity && mode && !nextCity.modes.includes(mode)) {
-        setMode(null);
-      }
+      setSelectedBottleneckObj(null);
+      navigate((prev) => ({
+        ...prev,
+        cityId: nextCityId,
+        routeId: null,
+        directionId: null,
+        operator: null,
+        segmentKey: null,
+        lat: null,
+        lon: null,
+        mode: nextCity && prev.mode && !nextCity.modes.includes(prev.mode) ? null : prev.mode,
+      }));
     },
-    [cities, mode],
+    [cities, navigate],
   );
 
-  const handleOpenRoute = useCallback((routeId: string, directionId: number) => {
-    setSelectedRoute({ routeId, directionId });
-    setActiveSection("routes");
-  }, []);
+  const handleSelectSection = useCallback(
+    (sec: NavSection) => {
+      navigate((prev) => ({
+        ...prev,
+        section: sec,
+        routeId: sec === "routes" ? null : null,
+        directionId: null,
+        carriersTab: sec === "carriers" ? prev.carriersTab : "sla",
+      }));
+    },
+    [navigate],
+  );
 
-  const handleOpenBottleneck = useCallback((seg: BottleneckSegment) => {
-    setSelectedBottleneck(seg);
-    setActiveSection("bottlenecks");
-  }, []);
+  const handleOpenRoute = useCallback(
+    (routeId: string, directionId: number) => {
+      navigate((prev) => ({
+        ...prev,
+        section: "routes",
+        routeId,
+        directionId,
+      }));
+    },
+    [navigate],
+  );
 
-  const handleFilterRoutesByOperator = useCallback((operatorName: string) => {
-    setOperatorFilter(operatorName);
-    setSelectedRoute(null);
-    setActiveSection("routes");
-  }, []);
+  const handleCloseRoute = useCallback(() => {
+    navigate((prev) => ({
+      ...prev,
+      section: "routes",
+      routeId: null,
+      directionId: null,
+    }));
+  }, [navigate]);
+
+  const handleOpenBottleneck = useCallback(
+    (seg: BottleneckSegment) => {
+      setSelectedBottleneckObj(seg);
+      navigate((prev) => ({
+        ...prev,
+        section: "bottlenecks",
+        segmentKey: {
+          routeId: seg.route_id,
+          directionId: seg.direction_id,
+          fromStopId: seg.from_stop_id,
+          toStopId: seg.to_stop_id,
+        },
+      }));
+    },
+    [navigate],
+  );
+
+  const handleSelectBottleneck = useCallback(
+    (seg: BottleneckSegment | null) => {
+      setSelectedBottleneckObj(seg);
+      navigate(
+        (prev) => ({
+          ...prev,
+          segmentKey: seg
+            ? {
+                routeId: seg.route_id,
+                directionId: seg.direction_id,
+                fromStopId: seg.from_stop_id,
+                toStopId: seg.to_stop_id,
+              }
+            : null,
+        }),
+        { replace: true },
+      );
+    },
+    [navigate],
+  );
+
+  const handleFilterRoutesByOperator = useCallback(
+    (operatorName: string) => {
+      navigate((prev) => ({
+        ...prev,
+        section: "routes",
+        routeId: null,
+        directionId: null,
+        operator: operatorName,
+      }));
+    },
+    [navigate],
+  );
+
+  const handleChangeCarriersTab = useCallback(
+    (tab: CarriersTab) => {
+      navigate((prev) => ({
+        ...prev,
+        section: "carriers",
+        carriersTab: tab,
+      }));
+    },
+    [navigate],
+  );
 
   const handleDataSource = useCallback((meta: DataSourceMeta) => {
     setDataSource((prev) => (prev?.mode === meta.mode && prev?.label === meta.label ? prev : meta));
   }, []);
 
-  const sectionMeta = SECTION_META[activeSection];
-  const showModeFilter = sectionMeta.showModeFilter && !(activeSection === "carriers" && carriersTab === "health");
+  const showModeFilter =
+    sectionMeta.showModeFilter && !(activeSection === "carriers" && routeState.carriersTab === "health");
+
+  const pageTransitionKey = `${routeState.cityId}:${routeState.section}:${routeState.routeId ?? "list"}:${routeState.carriersTab}`;
 
   return (
-    <div className="min-h-screen bg-[#F6F8FB] text-slate-900">
+    <div className="min-h-screen bg-[var(--md-surface)] text-[var(--md-on-surface)]" data-hue={sectionMeta.hue}>
       <Sidebar
+        routeState={routeState}
         activeSection={activeSection}
-        onSelectSection={(sec) => {
-          if (sec !== "routes") setSelectedRoute(null);
-          setActiveSection(sec);
-        }}
+        onSelectSection={handleSelectSection}
         cities={cities}
-        activeCityId={activeCityId}
+        activeCityId={routeState.cityId}
         onSelectCity={handleSelectCity}
         dataSource={dataSource}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
+        motionMode={motionMode}
+        onToggleMotionMode={() => setMotionMode((m) => (m === "expressive" ? "calm" : "expressive"))}
       />
 
-      <div className="lg:pl-64">
-        {/* Top Utility Header */}
-        <header className="sticky top-0 z-20 border-b border-slate-200/90 bg-white/90 backdrop-blur-md">
-          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+      <div className="lg:pl-72">
+        {/* M3 Expressive Top App Bar with subtle Horizon Arc ambient light */}
+        <header className="sticky top-0 z-20 overflow-hidden border-b border-[#0D1626]/7 bg-[var(--md-surface)]/85 backdrop-blur-xl">
+          {/* Subtle 3-pass M3E / Google AI Era Horizon Arc accent */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-[3px] opacity-90"
+            style={{
+              background:
+                "linear-gradient(90deg, transparent 0%, var(--hue-accent) 28%, var(--hue-accent-2) 68%, transparent 100%)",
+            }}
+          />
+
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-7">
             <div className="flex min-w-0 items-center gap-3">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
-                className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 lg:hidden"
+                className="rounded-full bg-[#EDF2FA] p-2.5 text-[#384760] transition-colors hover:bg-[var(--hue-container)] hover:text-[var(--hue-on-container)] lg:hidden"
                 aria-label="Открыть навигацию"
               >
                 <Menu className="h-4 w-4" />
               </button>
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h1 className="truncate text-base font-bold tracking-tight text-slate-900">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="truncate text-[18px] font-bold tracking-tight text-[#0D1626]">
                     {sectionMeta.title}
                   </h1>
                   {activeCity && (
-                    <span className="hidden rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 sm:inline-block">
+                    <span className="hidden rounded-full bg-[var(--hue-container)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--hue-on-container)] sm:inline-flex">
                       {cityDisplayRu(activeCity.city_id, activeCity.display_name)}
                     </span>
                   )}
                 </div>
-                <p className="hidden truncate text-xs text-slate-500 sm:block">
-                  {sectionMeta.subtitle}
-                </p>
+                <p className="hidden truncate text-xs text-[#4A5872] sm:block">{sectionMeta.subtitle}</p>
               </div>
             </div>
 
-            {/* Contextual Global Filters */}
+            {/* Contextual Global Filters — M3 Expressive Segmented Pills */}
             <div className="flex flex-wrap items-center gap-2">
               {showModeFilter && activeCity && (
-                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+                <div className="m3e-segmented" role="group" aria-label="Фильтр по виду транспорта">
                   <button
                     type="button"
-                    onClick={() => setMode(null)}
-                    className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
-                      mode === null ? "bg-white text-slate-900 shadow-2xs" : "text-slate-500 hover:text-slate-800"
-                    }`}
+                    data-active={routeState.mode === null}
+                    onClick={() => navigate({ mode: null })}
+                    className="m3e-segmented-btn"
                   >
                     Все виды
                   </button>
@@ -185,10 +317,9 @@ export function App() {
                     <button
                       key={m}
                       type="button"
-                      onClick={() => setMode(mode === m ? null : m)}
-                      className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
-                        mode === m ? "bg-white text-slate-900 shadow-2xs" : "text-slate-500 hover:text-slate-800"
-                      }`}
+                      data-active={routeState.mode === m}
+                      onClick={() => navigate({ mode: routeState.mode === m ? null : (m as TransportMode) })}
+                      className="m3e-segmented-btn"
                     >
                       {getModeMeta(m).label}
                     </button>
@@ -197,19 +328,20 @@ export function App() {
               )}
 
               {sectionMeta.showDayFilter && (
-                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
-                  {[
-                    { val: null, label: "Все дни" },
-                    { val: "weekday" as DayType, label: "Будни" },
-                    { val: "weekend" as DayType, label: "Выходные" },
-                  ].map((d) => (
+                <div className="m3e-segmented" role="group" aria-label="Фильтр по типу дня">
+                  {(
+                    [
+                      { val: null, label: "Все дни" },
+                      { val: "weekday" as DayType, label: "Будни" },
+                      { val: "weekend" as DayType, label: "Выходные" },
+                    ] as const
+                  ).map((d) => (
                     <button
                       key={d.label}
                       type="button"
-                      onClick={() => setDayType(d.val)}
-                      className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
-                        dayType === d.val ? "bg-white text-slate-900 shadow-2xs" : "text-slate-500 hover:text-slate-800"
-                      }`}
+                      data-active={routeState.dayType === d.val}
+                      onClick={() => navigate({ dayType: d.val })}
+                      className="m3e-segmented-btn"
                     >
                       {d.label}
                     </button>
@@ -221,28 +353,28 @@ export function App() {
         </header>
 
         {/* Main Analytical Workspace */}
-        <main className="mx-auto max-w-[1440px] px-4 py-5 sm:px-6">
+        <main key={pageTransitionKey} className="m3e-page-enter mx-auto max-w-[1440px] px-4 py-6 sm:px-7">
           {bootError ? (
-            <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-800">
-              <div className="font-semibold">Не удалось подключиться к живому Trino DWH</div>
+            <div className="m3e-card border-red-200 bg-red-50/90 p-6 text-sm text-red-900">
+              <div className="font-bold">Не удалось подключиться к живому Trino DWH</div>
               <p className="mt-1 text-xs">{bootError}</p>
               <button
                 type="button"
                 onClick={() => window.location.reload()}
-                className="mt-3 rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-800"
+                className="mt-4 rounded-full bg-red-700 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-red-800"
               >
                 Повторить подключение
               </button>
             </div>
           ) : !activeCity ? (
-            <div className="h-64 animate-pulse rounded-xl border border-slate-200 bg-white" />
+            <div className="m3e-card h-64 animate-pulse" />
           ) : (
             <>
               {activeSection === "overview" && (
                 <OverviewPage
                   cityId={activeCity.city_id}
-                  mode={mode}
-                  dayType={dayType}
+                  mode={routeState.mode}
+                  dayType={routeState.dayType}
                   onDataSource={handleDataSource}
                   onOpenRoute={handleOpenRoute}
                   onOpenBottleneck={handleOpenBottleneck}
@@ -251,10 +383,20 @@ export function App() {
               {activeSection === "routes" && (
                 <RoutesPage
                   cityId={activeCity.city_id}
-                  mode={mode}
-                  initialRoute={selectedRoute}
-                  initialOperatorFilter={operatorFilter}
-                  onClearOperatorFilter={() => setOperatorFilter(null)}
+                  mode={routeState.mode}
+                  selectedRoute={
+                    routeState.routeId
+                      ? { routeId: routeState.routeId, directionId: routeState.directionId ?? 0 }
+                      : null
+                  }
+                  onSelectRoute={handleOpenRoute}
+                  onCloseRoute={handleCloseRoute}
+                  gradeFilter={routeState.grade}
+                  onChangeGradeFilter={(g: ReliabilityGrade | null) => navigate({ grade: g })}
+                  searchQuery={routeState.search}
+                  onChangeSearchQuery={(q: string) => navigate({ search: q }, { replace: true })}
+                  initialOperatorFilter={routeState.operator}
+                  onClearOperatorFilter={() => navigate({ operator: null })}
                   onDataSource={handleDataSource}
                   onOpenBottleneck={handleOpenBottleneck}
                 />
@@ -262,21 +404,36 @@ export function App() {
               {activeSection === "bottlenecks" && (
                 <BottlenecksPage
                   city={activeCity}
-                  mode={mode}
-                  initialSegment={selectedBottleneck}
+                  mode={routeState.mode}
+                  bottleneckClass={routeState.bottleneckClass}
+                  onChangeBottleneckClass={(cls: BottleneckClass | null) => navigate({ bottleneckClass: cls })}
+                  searchQuery={routeState.search}
+                  onChangeSearchQuery={(q: string) => navigate({ search: q }, { replace: true })}
+                  initialSegment={selectedBottleneckObj}
+                  initialSegmentKey={routeState.segmentKey}
+                  onSelectSegment={handleSelectBottleneck}
                   onDataSource={handleDataSource}
                   onOpenRoute={handleOpenRoute}
                 />
               )}
               {activeSection === "location" && (
-                <LocationScorePage city={activeCity} onDataSource={handleDataSource} />
+                <LocationScorePage
+                  city={activeCity}
+                  urlLat={routeState.lat}
+                  urlLon={routeState.lon}
+                  urlRadiusM={routeState.radiusM}
+                  onChangeLocation={(lat, lon, radiusM, replace) =>
+                    navigate({ lat, lon, radiusM }, { replace })
+                  }
+                  onDataSource={handleDataSource}
+                />
               )}
               {activeSection === "carriers" && (
                 <CarriersHealthPage
                   cityId={activeCity.city_id}
-                  mode={mode}
-                  activeTab={carriersTab}
-                  onChangeTab={setCarriersTab}
+                  mode={routeState.mode}
+                  activeTab={routeState.carriersTab}
+                  onChangeTab={handleChangeCarriersTab}
                   onDataSource={handleDataSource}
                   onFilterRoutesByOperator={handleFilterRoutesByOperator}
                 />

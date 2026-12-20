@@ -303,6 +303,54 @@ class TrinoAnalyticsRepository:
             params,
         )
 
+        # Хронологическая почасовая шкала по (service_date, local_hour), чтобы переход 23:00 -> 00:00 не разрывался
+        hourly_timeline = self._query(
+            f"""
+            SELECT
+                service_date,
+                local_hour,
+                MIN(time_band) AS time_band,
+                COUNT(*) AS valid_headways_cnt,
+                ROUND(AVG(CAST(actual_headway_sec AS DOUBLE)) / 60.0, 1) AS avg_actual_headway_min,
+                ROUND(AVG(CAST(scheduled_headway_sec AS DOUBLE)) / 60.0, 1) AS avg_scheduled_headway_min,
+                ROUND(
+                    (
+                        SUM(POWER(CAST(actual_headway_sec AS DOUBLE), 2))
+                        / NULLIF(2.0 * SUM(CAST(actual_headway_sec AS DOUBLE)), 0.0)
+                    ) / 60.0,
+                    2
+                ) AS awt_min,
+                ROUND(
+                    (
+                        SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN POWER(CAST(scheduled_headway_sec AS DOUBLE), 2) END)
+                        / NULLIF(2.0 * SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN CAST(scheduled_headway_sec AS DOUBLE) END), 0.0)
+                    ) / 60.0,
+                    2
+                ) AS swt_min,
+                ROUND(
+                    (
+                        (
+                            SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN POWER(CAST(actual_headway_sec AS DOUBLE), 2) END)
+                            / NULLIF(2.0 * SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN CAST(actual_headway_sec AS DOUBLE) END), 0.0)
+                        )
+                        - (
+                            SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN POWER(CAST(scheduled_headway_sec AS DOUBLE), 2) END)
+                            / NULLIF(2.0 * SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN CAST(scheduled_headway_sec AS DOUBLE) END), 0.0)
+                        )
+                    ) / 60.0,
+                    2
+                ) AS ewt_min,
+                ROUND(100e0 * AVG(CASE WHEN is_adherent IS NOT NULL THEN CASE WHEN is_adherent THEN 1e0 ELSE 0e0 END END), 1) AS headway_adherence_pct,
+                ROUND(100e0 * AVG(CASE WHEN is_bunched THEN 1e0 ELSE 0e0 END), 1) AS bunching_rate_pct,
+                ROUND(100e0 * AVG(CASE WHEN is_gap THEN 1e0 ELSE 0e0 END), 1) AS gap_rate_pct
+            FROM {self._catalog}.{self._schema}.mart_headways
+            WHERE NOT is_service_break AND {where_sql}
+            GROUP BY service_date, local_hour
+            ORDER BY service_date ASC, local_hour ASC
+            """,
+            params,
+        )
+
         # Daily trend (взвешенно по наблюдениям / рейсам)
         d_clauses = ["city_id = ?"]
         d_params: list[Any] = [city_id]
@@ -476,6 +524,7 @@ class TrinoAnalyticsRepository:
                 "valid_headways_cnt": w_tot,
             },
             "hourly_pulse": hourly_pulse,
+            "hourly_timeline": hourly_timeline,
             "mode_comparison": mode_comparison,
             "daily_trend": daily_trend,
             "worst_routes": worst,

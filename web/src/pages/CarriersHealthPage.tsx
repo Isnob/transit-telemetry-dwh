@@ -110,23 +110,21 @@ export function CarriersHealthPage({
     <div className="space-y-5">
       {/* Sub-navigation Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 text-xs shadow-2xs">
+        <div className="m3e-segmented">
           <button
             type="button"
+            data-active={tab === "sla"}
             onClick={() => setTab("sla")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition-colors ${
-              tab === "sla" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-50"
-            }`}
+            className="m3e-segmented-btn inline-flex items-center gap-1.5"
           >
             <ShieldAlert className="h-3.5 w-3.5" />
             Качество работы перевозчиков (SLA)
           </button>
           <button
             type="button"
+            data-active={tab === "health"}
             onClick={() => setTab("health")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition-colors ${
-              tab === "health" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-50"
-            }`}
+            className="m3e-segmented-btn inline-flex items-center gap-1.5"
           >
             <Database className="h-3.5 w-3.5" />
             Данные, конвейер и формулы
@@ -134,8 +132,8 @@ export function CarriersHealthPage({
         </div>
 
         {tab === "sla" && (
-          <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs shadow-2xs">
-            <span className="font-medium text-slate-600">Минимальный порог по графику (SLA):</span>
+          <div className="m3e-card flex items-center gap-2.5 rounded-full px-4 py-2 text-xs">
+            <span className="font-medium text-[#384760]">Минимальный порог по графику (SLA):</span>
             <InfoPopover
               title="Целевой порог контракта (SLA)"
               description="Минимальный процент рейсов, которые перевозчик обязан выполнить в рамках планового интервала по брутто-контракту. Двигайте ползунок, чтобы смоделировать штрафные риски при разных требованиях."
@@ -147,9 +145,9 @@ export function CarriersHealthPage({
               step={1}
               value={slaTarget}
               onChange={(e) => setSlaTarget(Number(e.target.value))}
-              className="w-28 accent-blue-600"
+              className="w-28 accent-[var(--hue-accent)]"
             />
-            <span className="font-mono-num w-10 text-right font-bold text-blue-700">{slaTarget}%</span>
+            <span className="font-mono-num w-10 text-right font-bold text-[var(--hue-accent)]">{slaTarget}%</span>
           </div>
         )}
       </div>
@@ -157,7 +155,7 @@ export function CarriersHealthPage({
       {tab === "sla" ? (
         <div className="space-y-5">
           {/* Carrier Regularity vs SLA Threshold Chart */}
-          <div className="rounded-xl border border-slate-200/90 bg-white p-5 shadow-2xs">
+          <div className="m3e-card p-5">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">
@@ -209,11 +207,11 @@ export function CarriersHealthPage({
           </div>
 
           {/* Carrier SLA Table */}
-          <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-2xs">
+          <div className="m3e-card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+                  <tr className="border-b border-[#0D1626]/8 bg-[#F2F6FC] text-[11px] font-semibold tracking-wide text-[#4A5872] uppercase">
                     <th className="py-3 pr-3 pl-4">Перевозчик</th>
                     <th className="px-3 py-3">Транспорт</th>
                     <th className="px-3 py-3 text-right">По графику</th>
@@ -288,15 +286,15 @@ export function CarriersHealthPage({
       ) : (
         <div className="space-y-5">
           {/* Lakehouse Lineage Pipeline */}
-          <div className="rounded-xl border border-slate-200/90 bg-white p-5 shadow-2xs">
+          <div className="m3e-card p-5">
             <div className="mb-4 flex items-center gap-2">
-              <Layers className="h-4 w-4 text-blue-600" />
-              <h2 className="text-sm font-semibold text-slate-900">Архитектура конвейера данных (Medallion Lakehouse)</h2>
+              <Layers className="h-4 w-4 text-[var(--hue-accent)]" />
+              <h2 className="text-[15px] font-bold tracking-tight text-[#0D1626]">Архитектура конвейера данных (Medallion Lakehouse)</h2>
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
               {PIPELINE_STAGES.map((st) => (
-                <div key={st.step} className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3">
-                  <div className="font-mono-num text-[10px] font-bold text-blue-600">STAGE {st.step}</div>
+                <div key={st.step} className="m3e-tonal-tile p-3.5">
+                  <div className="font-mono-num text-[10px] font-bold text-[var(--hue-accent)]">STAGE {st.step}</div>
                   <div className="mt-1 text-xs font-bold text-slate-900">{st.name}</div>
                   <div className="mt-0.5 text-[11px] font-medium text-slate-600">{st.tech}</div>
                   <div className="mt-1.5 text-[11px] leading-snug text-slate-500">{st.desc}</div>
@@ -328,7 +326,7 @@ export function CarriersHealthPage({
                       };
               const StatusIcon = statusMeta.Icon;
               return (
-                <div key={row.city_id} className="rounded-xl border border-slate-200/90 bg-white p-5 shadow-2xs">
+                <div key={row.city_id} className="m3e-card p-5">
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <h3 className="text-sm font-bold text-slate-900">
@@ -351,7 +349,7 @@ export function CarriersHealthPage({
                       { k: "Точный календарь", v: `${row.exact_calendar_match_pct.toFixed(1)}%` },
                       { k: "Всего рейсов", v: fmtInt(row.total_trips_cnt) },
                     ].map((m) => (
-                      <div key={m.k} className="rounded-lg border border-slate-100 bg-slate-50/60 px-3 py-2">
+                      <div key={m.k} className="m3e-tonal-tile px-3.5 py-2.5">
                         <div className="text-[11px] text-slate-400">{m.k}</div>
                         <div className="font-mono-num mt-0.5 text-sm font-bold text-slate-900">{m.v}</div>
                       </div>
@@ -374,8 +372,8 @@ export function CarriersHealthPage({
           </div>
 
           {/* Transparent Analytical Methodology */}
-          <div className="rounded-xl border border-slate-200/90 bg-white p-5 shadow-2xs">
-            <h2 className="text-sm font-semibold text-slate-900">
+          <div className="m3e-card p-5">
+            <h2 className="text-[15px] font-bold tracking-tight text-[#0D1626]">
               Методология и формулы расчёта (Transit Engineering Reference)
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
@@ -414,9 +412,9 @@ export function CarriersHealthPage({
                   note: "Нормализует пост-полуночные GTFS-рейсы (24:00–28:59) в сутки [0..86400) и маркирует schedule_match_type (exact_calendar / dow_fallback / unmatched).",
                 },
               ].map((m) => (
-                <div key={m.title} className="rounded-lg border border-slate-100 bg-slate-50/70 p-3.5">
-                  <div className="text-xs font-bold text-slate-900">{m.title}</div>
-                  <div className="font-mono-num mt-1.5 rounded bg-white px-2 py-1 text-[11px] font-medium text-blue-800 border border-slate-200/70">
+                <div key={m.title} className="m3e-tonal-tile p-4">
+                  <div className="text-xs font-bold text-[#0D1626]">{m.title}</div>
+                  <div className="font-mono-num mt-2 rounded-xl bg-white px-2.5 py-1.5 text-[11px] font-medium text-[var(--hue-accent)]">
                     {m.formula}
                   </div>
                   <p className="mt-2 text-[11px] leading-relaxed text-slate-600">{m.note}</p>

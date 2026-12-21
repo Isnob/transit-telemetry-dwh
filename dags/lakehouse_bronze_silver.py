@@ -17,6 +17,7 @@ from airflow.decorators import dag, task
         "owner": "transit",
         "retries": 1,
         "retry_delay": timedelta(minutes=2),
+        "execution_timeout": timedelta(minutes=15),
     },
     tags=["transit", "lakehouse", "spark", "iceberg"],
 )

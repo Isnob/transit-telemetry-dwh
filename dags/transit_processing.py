@@ -19,6 +19,7 @@ DEFAULT_LOOKBACK_HOURS = 3.0
         "owner": "transit",
         "retries": 1,
         "retry_delay": timedelta(minutes=5),
+        "execution_timeout": timedelta(minutes=45),
     },
     tags=["transit", "processing", "iceberg", "dbt"],
 )

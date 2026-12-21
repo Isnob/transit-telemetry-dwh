@@ -20,6 +20,7 @@ from src.api.metrics import (
 )
 from src.api.repository import (
     RepositoryUnavailableError,
+    TrinoAnalyticsRepository,
     _normalize_value,
     parse_wkt_to_latlon,
 )
@@ -701,3 +702,148 @@ class TestFastAPIEndpoints:
 
         down_client = TestClient(create_app(repo=StubAnalyticsRepository(unavailable=True)))
         assert down_client.get("/api/v1/health").status_code == 503
+
+
+class TestTrinoRepositorySQLAndCache:
+    def test_cache_is_bounded_ttl_and_locked(self):
+        repo = TrinoAnalyticsRepository(
+            host="localhost",
+            port=8081,
+            user="transit",
+            cache_ttl_sec=60,
+            cache_maxsize=2,
+        )
+        assert hasattr(repo, "_cache_lock")
+        with repo._cache_lock:
+            repo._cache[("q1", ())] = [{"v": 1}]
+            repo._cache[("q2", ())] = [{"v": 2}]
+            repo._cache[("q3", ())] = [{"v": 3}]
+            assert len(repo._cache) <= 2
+            assert repo._cache.get(("q3", ())) == [{"v": 3}]
+
+    def test_list_cities_merges_route_reliability_queries(self, monkeypatch: pytest.MonkeyPatch):
+        repo = TrinoAnalyticsRepository(host="localhost", port=8081, user="transit")
+        executed_sql: list[str] = []
+
+        def fake_query(sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
+            executed_sql.append(sql)
+            if "mart_route_reliability" in sql:
+                return [{"city_id": "spb", "modes": ["tram", "bus"], "routes_cnt": 350}]
+            if "mart_stop_accessibility" in sql:
+                return [{"city_id": "spb", "stops_cnt": 5400}]
+            return []
+
+        monkeypatch.setattr(repo, "_query", fake_query)
+        cities = {c["city_id"]: c for c in repo.list_cities()}
+        assert len(executed_sql) == 2
+        assert "array_agg(DISTINCT transport_mode)" in executed_sql[0]
+        assert "COUNT(DISTINCT route_id)" in executed_sql[0]
+        assert cities["spb"]["modes"] == ["bus", "tram"]
+        assert cities["spb"]["routes_cnt"] == 350
+        assert cities["spb"]["stops_cnt"] == 5400
+
+    def test_get_overview_avoids_variance_mixing_and_limit_600(self, monkeypatch: pytest.MonkeyPatch):
+        repo = TrinoAnalyticsRepository(host="localhost", port=8081, user="transit")
+        executed_sql: list[str] = []
+
+        def fake_query(sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
+            executed_sql.append(sql)
+            if "observed_routes_cnt" in sql:
+                return [
+                    {
+                        "valid_headways_cnt": 1000,
+                        "completed_trips_cnt": 200,
+                        "observed_routes_cnt": 450,
+                        "awt_min": 6.0,
+                        "swt_min": 5.0,
+                        "ewt_min": 1.0,
+                        "headway_adherence_pct": 80.0,
+                        "bunching_rate_pct": 5.0,
+                        "gap_rate_pct": 6.0,
+                        "commercial_speed_kmh": 20.5,
+                    }
+                ]
+            if "COUNT(DISTINCT vehicle_id)" in sql and "GROUP BY transport_mode" not in sql:
+                return [{"veh_cnt": 500}]
+            if "ROW_NUMBER() OVER" in sql:
+                return [
+                    {"route_id": "10", "reliability_score": 95.0, "_rn": 1},
+                ]
+            return []
+
+        monkeypatch.setattr(repo, "_query", fake_query)
+        res = repo.get_overview("spb")
+        assert res["kpis"]["observed_routes_cnt"] == 450
+        assert all("LIMIT 600" not in q for q in executed_sql)
+
+        timeline_queries = [q for q in executed_sql if "per_route_hour" in q]
+        assert len(timeline_queries) == 1
+        assert "GROUP BY route_id, direction_id, service_date, local_hour" in timeline_queries[0]
+        assert "GROUP BY service_date, local_hour" in timeline_queries[0]
+
+        ranked_queries = [q for q in executed_sql if "ROW_NUMBER() OVER" in q]
+        assert len(ranked_queries) == 2
+        assert all("_rn" not in r for r in res["worst_routes"])
+        assert all("_rn" not in r for r in res["best_routes"])
+
+    def test_list_bottlenecks_computes_unbounded_summary_stats_in_sql(self, monkeypatch: pytest.MonkeyPatch):
+        repo = TrinoAnalyticsRepository(host="localhost", port=8081, user="transit")
+        executed_sql: list[str] = []
+
+        def fake_query(sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
+            executed_sql.append(sql)
+            if "COUNT_IF(bottleneck_class = 'chronic_bottleneck')" in sql:
+                return [
+                    {
+                        "total_cnt": 25250,
+                        "chronic_cnt": 4100,
+                        "erratic_cnt": 1200,
+                        "avg_median_speed_kmh": 14.3,
+                        "avg_tti": 1.62,
+                        "total_vehicle_delay_hours": 912.5,
+                    }
+                ]
+            return [
+                {
+                    "bottleneck_class": "chronic_bottleneck",
+                    "median_speed_kmh": 8.0,
+                    "travel_time_index": 2.4,
+                    "buffer_time_index": 0.25,
+                    "delay_sec_per_trip": 90.0,
+                    "trips_cnt": 20,
+                }
+            ]
+
+        monkeypatch.setattr(repo, "_query", fake_query)
+        res = repo.list_bottlenecks("spb", limit=120)
+        assert len(executed_sql) == 2
+        assert "LIMIT" not in executed_sql[0]
+        assert "LIMIT 120" in executed_sql[1]
+        assert res["total"] == 25250
+        assert res["summary_stats"] == {
+            "chronic_cnt": 4100,
+            "erratic_cnt": 1200,
+            "avg_median_speed_kmh": 14.3,
+            "avg_tti": 1.62,
+            "total_vehicle_delay_hours": 912.5,
+        }
+
+    def test_get_route_detail_uses_configured_schema_for_route_tracks(self, monkeypatch: pytest.MonkeyPatch):
+        repo = TrinoAnalyticsRepository(host="localhost", port=8081, user="transit", schema="dwh_custom")
+        executed_sql: list[str] = []
+
+        def fake_query(sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
+            executed_sql.append(sql)
+            if "mart_route_reliability" in sql:
+                return [{"route_id": "24", "direction_id": 0}]
+            if "route_tracks" in sql:
+                return [{"wkt": "LINESTRING (30.30 59.93, 30.31 59.94)"}]
+            return []
+
+        monkeypatch.setattr(repo, "_query", fake_query)
+        detail = repo.get_route_detail("spb", "24")
+        track_queries = [q for q in executed_sql if "route_tracks" in q]
+        assert len(track_queries) == 1
+        assert "iceberg.dwh_custom.route_tracks" in track_queries[0]
+        assert ".silver.route_tracks" not in track_queries[0]
+        assert len(detail["track_coords"]) == 2

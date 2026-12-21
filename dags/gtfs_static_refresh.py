@@ -17,6 +17,7 @@ from airflow.decorators import dag, task
         "owner": "transit",
         "retries": 1,
         "retry_delay": timedelta(minutes=10),
+        "execution_timeout": timedelta(minutes=90),
     },
     tags=["transit", "gtfs_static", "iceberg", "dbt"],
 )

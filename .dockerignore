@@ -2,8 +2,8 @@
 .ruff_cache
 __pycache__
 data
-output
 docs
-sql
 .git
 .DS_Store
+web/node_modules
+web/dist

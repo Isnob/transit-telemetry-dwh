@@ -1,12 +1,6 @@
 import pytest
 
-from src.config import (
-    BASE_DIR,
-    get_kafka_consumer_config,
-    get_kafka_producer_config,
-    get_lakehouse_config,
-    load_cities,
-)
+from src.config import BASE_DIR, env, load_cities
 
 
 class TestLoadCities:
@@ -16,59 +10,28 @@ class TestLoadCities:
 
     def test_spb_config_values(self):
         spb = load_cities()["spb"]
-        assert spb.city_id == "spb"
-        assert spb.gtfs_rt_params == {
+        assert spb["city_id"] == "spb"
+        assert spb["gtfs_rt_params"] == {
             "bbox": "29.5,59.6,31.0,60.3",
             "transports": "bus,trolley,tram",
         }
-        assert spb.ca_file == BASE_DIR / "certs/Russian_Trusted_CA.pem"
-        assert spb.gtfs_static_url == "https://transport.orgp.spb.ru/Portal/transport/internalapi/gtfs/feed.zip"
+        assert spb["ca_file"] == BASE_DIR / "certs/Russian_Trusted_CA.pem"
+        assert spb["gtfs_static_url"] == "https://transport.orgp.spb.ru/Portal/transport/internalapi/gtfs/feed.zip"
 
     def test_tampere_optional_defaults(self):
         tampere = load_cities()["tampere"]
-        assert tampere.city_id == "tampere"
-        assert tampere.gtfs_rt_params == {}
-        assert tampere.ca_file is None
-        assert tampere.gtfs_static_url == "http://data.itsfactory.fi/journeys/files/gtfs/latest/gtfs_tampere.zip"
+        assert tampere["city_id"] == "tampere"
+        assert tampere["gtfs_rt_params"] == {}
+        assert tampere["ca_file"] is None
+        assert tampere["gtfs_static_url"] == "http://data.itsfactory.fi/journeys/files/gtfs/latest/gtfs_tampere.zip"
 
 
-class TestEnvConfigLoaders:
-    def test_get_kafka_consumer_config_does_not_require_dlq(self, monkeypatch):
+class TestEnvHelper:
+    def test_returns_env_value(self, monkeypatch):
         monkeypatch.setenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:29092")
-        monkeypatch.setenv("KAFKA_TOPIC_POSITIONS", "pos")
-        monkeypatch.delenv("KAFKA_TOPIC_DLQ", raising=False)
+        assert env("KAFKA_BOOTSTRAP_SERVERS") == "kafka:29092"
 
-        cfg = get_kafka_consumer_config()
-        assert cfg.bootstrap_servers == "kafka:29092"
-        assert cfg.topic_positions == "pos"
-
-    def test_get_kafka_producer_config_requires_dlq(self, monkeypatch):
-        monkeypatch.setenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:29092")
-        monkeypatch.setenv("KAFKA_TOPIC_POSITIONS", "pos")
-        monkeypatch.delenv("KAFKA_TOPIC_DLQ", raising=False)
-
-        with pytest.raises(KeyError, match="KAFKA_TOPIC_DLQ"):
-            get_kafka_producer_config()
-
-        monkeypatch.setenv("KAFKA_TOPIC_DLQ", "dlq")
-        cfg = get_kafka_producer_config()
-        assert cfg.bootstrap_servers == "kafka:29092"
-        assert cfg.topic_positions == "pos"
-        assert cfg.topic_dlq == "dlq"
-
-    def test_get_lakehouse_config_reads_env_and_fails_when_missing(self, monkeypatch):
-        monkeypatch.setenv("MINIO_ENDPOINT", "http://minio:9000")
-        monkeypatch.setenv("MINIO_ROOT_USER", "user")
-        monkeypatch.setenv("MINIO_ROOT_PASSWORD", "pass")
-        monkeypatch.setenv("MINIO_BUCKET", "wh")
-        monkeypatch.setenv("ICEBERG_REST_URI", "http://iceberg-rest:8181")
-        monkeypatch.setenv("ICEBERG_CATALOG", "iceberg")
-
-        cfg = get_lakehouse_config()
-        assert cfg.minio_endpoint == "http://minio:9000"
-        assert cfg.iceberg_warehouse == "s3://wh/"
-        assert cfg.iceberg_catalog == "iceberg"
-
+    def test_missing_env_raises_key_error(self, monkeypatch):
         monkeypatch.delenv("ICEBERG_CATALOG", raising=False)
         with pytest.raises(KeyError, match="ICEBERG_CATALOG"):
-            get_lakehouse_config()
+            env("ICEBERG_CATALOG")

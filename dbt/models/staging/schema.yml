@@ -33,8 +33,28 @@ models:
       - name: stop_pos
         tests: [not_null]
 
+  - name: route_catalog
+    description: "Унифицированный справочник маршрутов с нормализованным видом транспорта, перевозчиком и длиной трека"
+    columns:
+      - name: city_id
+        tests: [not_null]
+      - name: route_id
+        tests: [not_null]
+      - name: direction_id
+        tests: [not_null]
+      - name: route_short_name
+        tests: [not_null]
+      - name: transport_mode
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['bus', 'tram', 'trolley', 'metro', 'rail', 'ferry', 'other']
+      - name: operator_name
+        tests: [not_null]
+
   - name: route_headways_plan
-    description: "Плановые интервалы движения по времени суток и service_id"
+    description: "Плановые интервалы по времени суток и service_id (гибрид GTFS frequencies + fallback из stop_times)"
     columns:
       - name: city_id
         tests: [not_null]
@@ -44,5 +64,15 @@ models:
         tests: [not_null]
       - name: service_id
         tests: [not_null]
+      - name: start_sec
+        tests: [not_null]
+      - name: end_sec
+        tests: [not_null]
       - name: scheduled_headway_sec
         tests: [not_null]
+      - name: plan_source
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['frequencies', 'stop_times']

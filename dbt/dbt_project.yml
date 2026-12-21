@@ -7,7 +7,6 @@ profile: transit_pulse
 model-paths: ["models"]
 test-paths: ["tests"]
 snapshot-paths: ["snapshots"]
-macro-paths: ["macros"]
 
 clean-targets:
   - "target"

@@ -1,9 +1,6 @@
 FROM apache/airflow:2.10.5-python3.12
 
-RUN pip install --no-cache-dir \
-    docker \
-    httpx \
-    pyyaml
+RUN pip install --no-cache-dir docker
 
 RUN python -m venv /opt/airflow/dbt_venv \
     && /opt/airflow/dbt_venv/bin/pip install --no-cache-dir dbt-trino

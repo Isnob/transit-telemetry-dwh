@@ -21,13 +21,11 @@ services:
     build: .
     container_name: transit_collector
     restart: unless-stopped
-    command: ["python", "-u", "-m", "src.ingestion.produce_vehicles"]
+    command: ["python", "-u", "-m", "src.produce_vehicles"]
     depends_on:
       kafka:
         condition: service_healthy
     environment:
-      SPARK_MASTER: local[2]
-      SPARK_DRIVER_MEMORY: 1g
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       KAFKA_TOPIC_POSITIONS: ${KAFKA_TOPIC_POSITIONS:-transit.gtfs_rt.vehicle_positions}
       KAFKA_TOPIC_DLQ: ${KAFKA_TOPIC_DLQ:-transit.gtfs_rt.dlq}
@@ -132,6 +130,7 @@ services:
       minio-init:
         condition: service_completed_successfully
     environment:
+      MALLOC_ARENA_MAX: "2"
       ICEBERG_REST_URI: http://iceberg-rest:8181
       MINIO_ENDPOINT: http://minio:9000
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
@@ -139,7 +138,9 @@ services:
       MINIO_BUCKET: ${MINIO_BUCKET:-warehouse}
     volumes:
       - ./config/trino/catalog:/etc/trino/catalog
-    mem_limit: 2g
+      - ./config/trino/jvm.config:/etc/trino/jvm.config:ro
+      - ./config/trino/config.properties:/etc/trino/config.properties:ro
+    mem_limit: 3g
 
   spark:
     build:
@@ -190,7 +191,6 @@ services:
     group_add:
       - "${DOCKER_GID:-991}"
     environment:
-      PYTHONPATH: /opt/airflow/app
       AIRFLOW__CORE__LOAD_EXAMPLES: "False"
       AIRFLOW__WEBSERVER__WORKERS: "2"
       _AIRFLOW_DB_MIGRATE: "true"
@@ -205,11 +205,34 @@ services:
       TRINO_SCHEMA: ${TRINO_SCHEMA:-dwh}
     volumes:
       - ./dags:/opt/airflow/dags
-      - ./src:/opt/airflow/app/src:ro
       - ./dbt:/opt/airflow/app/dbt
       - /var/run/docker.sock:/var/run/docker.sock
       - airflow_logs:/opt/airflow/logs
     mem_limit: 2g
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    container_name: transit_web
+    restart: unless-stopped
+    depends_on:
+      trino:
+        condition: service_started
+    ports:
+      - "${WEB_PORT:-8000}:8000"
+    environment:
+      TRINO_HOST: trino
+      TRINO_PORT: 8080
+      TRINO_USER: ${TRINO_USER:-transit}
+      TRINO_CATALOG: ${TRINO_CATALOG:-iceberg}
+      TRINO_SCHEMA: ${TRINO_SCHEMA:-dwh}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    mem_limit: 256m
 
 volumes:
   pg_data:

@@ -2,7 +2,7 @@ version: 2
 
 models:
   - name: mart_headways
-    description: "Фактические и плановые интервалы движения (headway), флаги bunching и gap"
+    description: "Фактические и плановые интервалы движения (headway), флаги bunching, gap, service_break и соблюдения интервала"
     columns:
       - name: city_id
         tests: [not_null]
@@ -14,13 +14,65 @@ models:
         tests: [not_null]
       - name: actual_headway_sec
         tests: [not_null]
+      - name: is_service_break
+        tests: [not_null]
       - name: is_bunched
         tests: [not_null]
       - name: is_gap
         tests: [not_null]
+      - name: headway_status
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['service_break', 'bunched', 'gap', 'on_target', 'off_target']
+      - name: schedule_match_type
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['exact_calendar', 'dow_fallback', 'unmatched']
+
+  - name: mart_route_reliability
+    description: "Паспорт надёжности маршрутов: стратифицированные AWT/SWT/EWT, Headway CV, Regularity, Commercial Speed и прозрачный Reliability Score (0–100)"
+    columns:
+      - name: city_id
+        tests: [not_null]
+      - name: route_id
+        tests: [not_null]
+      - name: direction_id
+        tests: [not_null]
+      - name: reliability_score
+        tests: [not_null]
+      - name: reliability_grade
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['A', 'B', 'C', 'D', 'F']
+      - name: confidence_level
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['high', 'medium', 'low']
+
+  - name: mart_route_stop_profile
+    description: "1D-профиль надёжности по остановкам маршрута (0.0..1.0): динамика EWT и bunching вдоль трассы"
+    columns:
+      - name: city_id
+        tests: [not_null]
+      - name: route_id
+        tests: [not_null]
+      - name: direction_id
+        tests: [not_null]
+      - name: stop_id
+        tests: [not_null]
+      - name: stop_pos
+        tests: [not_null]
 
   - name: mart_bottleneck_segments
-    description: "Медианное время и скорость движения по перегонам между соседними остановками"
+    description: "Узкие перегоны между соседними остановками: P15/P50/P90, пик/внепик, TTI, BTI, severity_score и геокоординаты"
     columns:
       - name: city_id
         tests: [not_null]
@@ -31,4 +83,78 @@ models:
       - name: to_stop_id
         tests: [not_null]
       - name: median_speed_kmh
+        tests: [not_null]
+      - name: severity_score
+        tests: [not_null]
+      - name: bottleneck_class
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['chronic_bottleneck', 'erratic_congestion', 'moderate_slowdown', 'free_flow']
+
+  - name: mart_hourly_performance
+    description: "Почасовой профиль интервалов, EWT, пачек и разрывов по маршрутам и типу дня"
+    columns:
+      - name: city_id
+        tests: [not_null]
+      - name: route_id
+        tests: [not_null]
+      - name: local_hour
+        tests: [not_null]
+      - name: day_type
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['weekday', 'weekend']
+
+  - name: mart_city_daily_kpis
+    description: "Ежедневные KPI транспортной сети в разрезе городов и видов транспорта"
+    columns:
+      - name: city_id
+        tests: [not_null]
+      - name: service_date
+        tests: [not_null]
+      - name: transport_mode
+        tests: [not_null]
+      - name: reliability_score
+        tests: [not_null]
+
+  - name: mart_stop_accessibility
+    description: "Фактическая и плановая интенсивность подвоза по остановкам для пространственной оценки /location-score"
+    columns:
+      - name: city_id
+        tests: [not_null]
+      - name: stop_id
+        tests: [not_null]
+      - name: stop_lat
+        tests: [not_null]
+      - name: stop_lon
+        tests: [not_null]
+      - name: actual_departures_per_hour_peak
+        tests: [not_null]
+
+  - name: mart_operator_sla
+    description: "Аудит перевозчиков по брутто-контрактам: регулярность, EWT, срывы интервалов и уровень штрафного риска"
+    columns:
+      - name: city_id
+        tests: [not_null]
+      - name: operator_name
+        tests: [not_null]
+      - name: transport_mode
+        tests: [not_null]
+      - name: penalty_risk_tier
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['low', 'medium', 'high', 'critical']
+
+  - name: mart_pipeline_health
+    description: "Состояние и свежесть телеметрии, покрытие маршрутов и доля сопоставления с расписанием"
+    columns:
+      - name: city_id
+        tests: [not_null]
+      - name: schedule_match_rate_pct
         tests: [not_null]

@@ -203,6 +203,8 @@ services:
       TRINO_USER: ${TRINO_USER:-transit}
       TRINO_CATALOG: ${TRINO_CATALOG:-iceberg}
       TRINO_SCHEMA: ${TRINO_SCHEMA:-dwh}
+      DBT_TARGET_PATH: /tmp/dbt_target
+      DBT_LOG_PATH: /tmp/dbt_logs
     volumes:
       - ./dags:/opt/airflow/dags
       - ./dbt:/opt/airflow/app/dbt

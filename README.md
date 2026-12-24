@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/banner.jpg" alt="TransitPulse — Multi-City Transit Telemetry Lakehouse & DWH" width="640" />
+<img src="docs/assets/banner.gif" alt="TransitPulse — Multi-City Transit Telemetry Lakehouse & DWH" width="640" />
 
 <br />
 <br />

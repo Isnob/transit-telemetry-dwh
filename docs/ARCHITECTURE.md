@@ -83,13 +83,14 @@ flowchart TD
   - `staging/`: `route_tracks`, `route_stops`, `route_catalog`, `route_headways_plan`;
   - `marts/`: `mart_headways`, `mart_route_reliability`, `mart_route_stop_profile`, `mart_bottleneck_segments`, `mart_hourly_performance`, `mart_city_daily_kpis`, `mart_stop_accessibility`, `mart_operator_sla`, `mart_pipeline_health`;
   - `snapshots/`: SCD2 `snap_routes`, `snap_stops`, `snap_route_headways_plan`.
-- **Оркестрация (`dags/`):** тонкий `Airflow 2.10.5` (`dags/_runner.py`) без JVM/Spark внутри:
+- **Оркестрация (`dags/`):** тонкий `Airflow 2.10.5` (`dags/_runner.py`) без JVM/Spark внутри, стримит логи из `transit_spark` и `dbt_venv` напрямую в Airflow (в `docker-compose.yml` заданы `DBT_TARGET_PATH=/tmp/dbt_target` и `DBT_LOG_PATH=/tmp/dbt_logs` для изоляции артефактов и логов dbt от bind mount `./dbt`):
   1. `lakehouse_bronze_silver` (`*/5 * * * *`) — `kafka_to_bronze >> bronze_to_silver`;
   2. `transit_processing` (`0 * * * *`) — `detect_trips >> detect_arrivals >> build_dbt_marts`;
   3. `gtfs_static_refresh` (`0 4 * * 1`) — `sync_gtfs_static >> run_dbt_build`.
 - **Serving & Web (`src/api/` + `web/`):**
-  - Один легковесный контейнер `transit_web` (`Dockerfile.web`, `mem_limit: 256m`) собирает React/TypeScript SPA на этапе build и раздаёт его вместе с FastAPI `/api/v1/*` на порту `8000`.
-  - Поддерживает параметризованный `TrinoAnalyticsRepository` (с 30-секундным TTL-кэшем, нормализацией `Decimal -> float` и обработкой HTTP 503 при перезапуске Trino).
+  - Один легковесный контейнер `transit_web` (`Dockerfile.web`, `mem_limit: 256m`) собирает React/TypeScript SPA на этапе build и раздаёт его вместе с FastAPI v2.1.0 (`src/api/app.py`, 9 эндпоинтов `/api/v1/*`) на порту `8000`.
+  - Параметризованный `TrinoAnalyticsRepository` использует ограниченный `TTLCache` (`maxsize=256`, `ttl=30s`, `cachetools` с локальным fallback), нормализацию `Decimal -> float` и обработку HTTP 503 (`RepositoryUnavailableError`) при перезапуске Trino.
+  - Фронтенд выполнен в стиле **Material 3 Expressive** (`web/src/index.css`: тональные поверхности, цветовые темы по секциям, spring/calm motion), с URL-роутером `web/src/lib/router.ts` (`/:city/:section` и query-фильтры) и интерактивными графиками с плавным pan/zoom (`HourlyPulseChart`, `DailyTrendChart`, `useSmoothViewport.ts`).
   - Тюнинг Trino 468 под Mac 16 GB RAM вынесен в `config/trino/jvm.config` (`-Xmx1024M`, `MaxDirectMemorySize=256M`, `MaxMetaspaceSize=256M`, `-Xss512k`), `config/trino/config.properties` (`query.max-memory=640MB`, `task.concurrency=4`, `http-server.threads.max=40`) и `MALLOC_ARENA_MAX=2` в `docker-compose.yml`.
 
 ---
@@ -109,6 +110,6 @@ flowchart TD
 
 В [.github/workflows/ci.yml](../.github/workflows/ci.yml) настроены 4 независимые проверки:
 1. `ruff check src tests dags` — строгий линтинг Python;
-2. `pytest -v` — 50 тестов (конфиг, валидация и парсинг Protobuf, 1D-геометрия и кольца, интерполяция, математика EWT/Location Score и все эндпоинты FastAPI);
+2. `pytest -v` — 55 тестов (конфиг, валидация и парсинг Protobuf, 1D-геометрия и кольца, интерполяция, математика EWT/Location Score и все эндпоинты FastAPI);
 3. `dbt parse` — валидация 13 моделей, 3 снапшотов, 17 источников и 97 тестов качества данных;
 4. `npm run typecheck && npm run build` — строгая проверка TypeScript (`strict: true`) и сборка Vite-бандла.

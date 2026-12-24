@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/banner.png" alt="TransitPulse — Multi-City Transit Telemetry Lakehouse & DWH" width="100%" />
+<img src="docs/assets/banner.jpg" alt="TransitPulse — Multi-City Transit Telemetry Lakehouse & DWH" width="640" />
 
 <br />
 <br />
@@ -72,7 +72,7 @@
 
 ## Веб-интерфейс и REST API
 
-Поверх Gold DWH работает **FastAPI + React 19 + TypeScript + Tailwind + Leaflet + Recharts** (`src/api/` + `web/`):
+Поверх Gold DWH работает **FastAPI + React 19 + TypeScript + Tailwind + Leaflet + Recharts** (`src/api/` + `web/`) с интерфейсом в стиле **Material 3 Expressive**, синхронизацией состояния и фильтров с URL (`/:city/:section?...`) и интерактивными графиками с плавным pan/zoom (`HourlyPulseChart`, `DailyTrendChart`):
 
 1. **Обзор сети (*Network Pulse*)** — сводные KPI (Индекс надёжности, лишнее ожидание EWT, прибытие по графику, сбойные интервалы, средняя скорость), почасовая динамика по реальным наблюдаемым часам, сравнение видов транспорта, динамика по дням и кликабельные списки проблемных маршрутов и перегонов.
 2. **Паспорта маршрутов** — фильтруемый рейтинг всех маршрутов + детальный паспорт каждого направления: реальная геометрия трассы на карте OpenStreetMap, 4-компонентная декомпозиция рейтинга, распределение интервалов, профиль деградации графика от старта к финишу (`0% → 100%`) и почасовой профиль.
@@ -165,7 +165,7 @@ docker compose up -d --build
 # Линтинг кода (как в CI)
 ruff check src tests dags
 
-# Юнит- и API-тесты (50 тестов: ingestion, 1D-геометрия, кольцевые рейсы, математика EWT/Location Score, FastAPI)
+# Юнит- и API-тесты (55 тестов: ingestion, 1D-геометрия, кольцевые рейсы, математика EWT/Location Score, FastAPI)
 python -m pytest -v
 
 # Запуск API локально против работающего Trino (:8081)
@@ -205,8 +205,8 @@ transit-telemetry-dwh/
 │   ├── detect_trips.py              # State machine полных и кольцевых рейсов (applyInPandas + Arrow)
 │   ├── detect_arrivals.py           # Интерполяция прибытий на остановки
 │   └── api/                         # FastAPI serving layer, математика EWT/Location Score и Trino-репозиторий
-├── web/                             # React 19 + TypeScript + Vite + Tailwind + Leaflet + Recharts SPA
-├── tests/                           # 50 тестов (config, ingestion, lakehouse, processing, api + math)
+├── web/                             # React 19 + TypeScript + Vite + Tailwind + Leaflet + Recharts SPA (Material 3 Expressive, URL routing)
+├── tests/                           # 55 тестов (config, ingestion, lakehouse, processing, api + math)
 ├── .github/workflows/ci.yml         # CI: Ruff + Pytest + dbt parse + Web TypeScript/Vite build
 ├── docker-compose.yml               # Полный стек в одном файле (включая web :8000)
 └── Dockerfile{,.spark,.airflow,.web}

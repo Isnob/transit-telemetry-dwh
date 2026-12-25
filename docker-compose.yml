@@ -148,6 +148,8 @@ services:
       dockerfile: Dockerfile.spark
     image: transit_spark:latest
     container_name: transit_spark
+    restart: unless-stopped
+    init: true
     command: ["sleep", "infinity"]
     depends_on:
       kafka:

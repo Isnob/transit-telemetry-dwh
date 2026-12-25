@@ -194,7 +194,7 @@ services:
       - "${DOCKER_GID:-991}"
     environment:
       AIRFLOW__CORE__LOAD_EXAMPLES: "False"
-      AIRFLOW__WEBSERVER__WORKERS: "2"
+      AIRFLOW__WEBSERVER__WORKERS: "1"
       AIRFLOW__SCHEDULER__MIN_FILE_PROCESS_INTERVAL: "60"
       _AIRFLOW_DB_MIGRATE: "true"
       _AIRFLOW_WWW_USER_CREATE: "true"

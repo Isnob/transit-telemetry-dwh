@@ -228,9 +228,3 @@ export const TILE_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyrigh
 export function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
-
-export function wheelchairLabelRu(code: number | null | undefined): string | null {
-  if (code === 1) return "Доступна для маломобильных";
-  if (code === 2) return "Без пандуса";
-  return null;
-}

@@ -11,7 +11,6 @@ import {
   YAxis,
 } from "recharts";
 import {
-  Accessibility,
   ArrowLeft,
   ArrowRight,
   Compass,
@@ -32,7 +31,6 @@ import {
   formatCorridorLabel,
   getModeMeta,
   pluralRu,
-  wheelchairLabelRu,
 } from "../lib/format";
 import type { StopDetailResponse, StopRouteDirectionStat } from "../types/api";
 import { ModeBadge, RoutePill } from "./Badges";
@@ -148,7 +146,6 @@ export function StopDetailView({
     1,
     ...detail.corridors.map((c) => Math.max(c.actual_vehicles_per_hour_peak, c.scheduled_vehicles_per_hour_peak)),
   );
-  const wheelchairText = wheelchairLabelRu(s.wheelchair_boarding);
   const hasTelemetry = s.valid_headways_cnt > 0 || s.total_arrivals_cnt > 0;
 
   return (
@@ -201,12 +198,6 @@ export function StopDetailView({
                 </span>
               )}
               <span className="font-mono-num text-xs text-[#6B7A94]">ID: {s.stop_id}</span>
-              {wheelchairText && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
-                  <Accessibility className="h-3 w-3" />
-                  {wheelchairText}
-                </span>
-              )}
             </div>
             <h2 className="text-xl font-bold tracking-tight text-[#0D1626]">{s.stop_name}</h2>
             <p className="text-xs text-[#4A5872]">

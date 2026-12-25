@@ -37,6 +37,8 @@ export function BottlenecksMap({
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
   const lastCityCenter = useRef<string>("");
+  const onSelectRef = useRef(onSelectSegment);
+  onSelectRef.current = onSelectSegment;
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -121,7 +123,7 @@ export function BottlenecksMap({
         </div>`,
         { sticky: true },
       );
-      poly.on("click", () => onSelectSegment(seg));
+      poly.on("click", () => onSelectRef.current(seg));
       poly.addTo(layer);
 
       if (isSelected) {
@@ -141,7 +143,7 @@ export function BottlenecksMap({
         }
       }
     }
-  }, [segments, colorBy, selectedSegment, onSelectSegment]);
+  }, [segments, colorBy, selectedSegment]);
 
   useEffect(() => {
     const map = mapRef.current;

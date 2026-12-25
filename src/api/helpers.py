@@ -8,7 +8,7 @@ from collections import OrderedDict, defaultdict
 from decimal import Decimal
 from typing import Any
 
-from src.api.metrics import clamp, diagnose_bottleneck
+from src.api.metrics import clamp, diagnose_bottleneck, natural_route_key
 
 try:
     from cachetools import TTLCache
@@ -73,14 +73,6 @@ ALLOWED_STOP_SORTS = {
 }
 
 _WKT_LINESTRING_RE = re.compile(r"LINESTRING\s*\((.+)\)", re.IGNORECASE)
-_LEADING_INT_RE = re.compile(r"^(\d+)(.*)$")
-
-
-def natural_route_key(short_name: str) -> tuple[int, int, str]:
-    """Ключ естественной сортировки номеров маршрутов: 1, 2, 3, 3А, 10, 24, 191."""
-    s = short_name.strip()
-    m = _LEADING_INT_RE.match(s)
-    return (0, int(m.group(1)), m.group(2)) if m else (1, 0, s)
 
 
 def split_csv(val: Any, *, natural_routes: bool = False) -> list[str]:
@@ -101,6 +93,32 @@ def sql_page(limit: int, offset: int = 0) -> str:
     return f"OFFSET {int(offset)} LIMIT {int(limit)}" if offset > 0 else f"LIMIT {int(limit)}"
 
 
+def sql_renewal_wait(col: str, *, condition: str | None = None, in_minutes: bool = True) -> str:
+    """Trino SQL выражение времени ожидания по теории восстановления: Σh² / (2·Σh)."""
+    val = f"CAST({col} AS DOUBLE)"
+    sq = f"CASE WHEN {condition} THEN POWER({val}, 2) END" if condition else f"POWER({val}, 2)"
+    lin = f"CASE WHEN {condition} THEN {val} END" if condition else val
+    expr = f"(SUM({sq}) / NULLIF(2.0 * SUM({lin}), 0.0))"
+    return f"({expr} / 60.0)" if in_minutes else expr
+
+
+def sql_ewt(*, in_minutes: bool = True) -> str:
+    """Trino SQL выражение Excess Wait Time (AWT_matched − SWT) строго на сопоставленной выборке."""
+    cond = "scheduled_headway_sec IS NOT NULL"
+    awt_m = sql_renewal_wait("actual_headway_sec", condition=cond, in_minutes=False)
+    swt = sql_renewal_wait("scheduled_headway_sec", condition=cond, in_minutes=False)
+    return f"(({awt_m} - {swt}) / 60.0)" if in_minutes else f"({awt_m} - {swt})"
+
+
+def sql_merge_csv(col_a: str, col_b: str) -> str:
+    """Trino SQL объединение двух CSV-списков (без пустых строк и дублей)."""
+    return (
+        f"ARRAY_JOIN(ARRAY_SORT(FILTER(ARRAY_DISTINCT("
+        f"CONCAT(SPLIT(COALESCE({col_a}, ''), ','), SPLIT(COALESCE({col_b}, ''), ','))"
+        f"), x -> x <> '')), ',')"
+    )
+
+
 def hourly_pulse_select_sql() -> str:
     """Общая проекция агрегации почасового профиля из mart_hourly_performance."""
     mw = "COALESCE(matched_headways_cnt, valid_headways_cnt)"
@@ -108,6 +126,7 @@ def hourly_pulse_select_sql() -> str:
         local_hour,
         MIN(time_band) AS time_band,
         SUM(valid_headways_cnt) AS valid_headways_cnt,
+        SUM({mw}) AS matched_headways_cnt,
         {sql_wavg("avg_actual_headway_min", "valid_headways_cnt", 1)} AS avg_actual_headway_min,
         {sql_wavg("avg_scheduled_headway_min", mw, 1)} AS avg_scheduled_headway_min,
         {sql_wavg("awt_min", "valid_headways_cnt", 2)} AS awt_min,
@@ -229,7 +248,14 @@ def format_stop_summary_row(r: dict[str, Any], city_id: str) -> dict[str, Any]:
     sched_avg = float(r.get("scheduled_departures_per_hour_avg") or sched_day or sched_peak)
     routes = split_csv(r.get("routes_csv"), natural_routes=True)
     modes = split_csv(r.get("modes_csv"))
-    delivery = round(clamp(100.0 * act_peak / sched_peak, 0.0, 150.0), 1) if sched_peak > 0 else None
+    valid_hw = int(r.get("valid_headways_cnt") or 0)
+    routes_cnt = max(int(r.get("routes_cnt") or 0), len(routes))
+    directions_cnt = max(int(r.get("directions_cnt") or 0), routes_cnt)
+    delivery = (
+        round(clamp(100.0 * act_peak / sched_peak, 0.0, 150.0), 1)
+        if sched_peak > 0 and (valid_hw > 0 or act_peak > 0)
+        else None
+    )
     return {
         "city_id": city_id,
         "stop_id": str(r["stop_id"]),
@@ -238,11 +264,11 @@ def format_stop_summary_row(r: dict[str, Any], city_id: str) -> dict[str, Any]:
         "stop_lat": float(r["stop_lat"]),
         "stop_lon": float(r["stop_lon"]),
         "wheelchair_boarding": int(r["wheelchair_boarding"]) if r.get("wheelchair_boarding") is not None else None,
-        "routes_cnt": int(r.get("routes_cnt") or len(routes)),
-        "directions_cnt": int(r.get("directions_cnt") or r.get("routes_cnt") or len(routes)),
+        "routes_cnt": routes_cnt,
+        "directions_cnt": directions_cnt,
         "modes": modes,
         "routes": routes,
-        "valid_headways_cnt": int(r.get("valid_headways_cnt") or 0),
+        "valid_headways_cnt": valid_hw,
         "total_arrivals_cnt": int(r.get("total_arrivals_cnt") or 0),
         "observed_days_cnt": int(r.get("observed_days_cnt") or 0),
         "actual_departures_per_hour_peak": round(act_peak, 1),
@@ -329,9 +355,42 @@ def aggregate_stop_corridors_and_modes(
     return corridors, mode_breakdown
 
 
+def merge_stop_meta_with_directions(
+    stop_meta: dict[str, Any],
+    directions: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Синхронизирует заголовок остановки с полным перечнем маршрутов/направлений (включая ненаблюдавшиеся в GPS)."""
+    merged = dict(stop_meta)
+    if not directions:
+        return merged
+
+    dir_route_ids = {d["route_id"] for d in directions}
+    existing_modes = set(split_csv(merged.get("modes_csv")))
+    existing_routes = set(split_csv(merged.get("routes_csv")))
+    merged["routes_cnt"] = max(int(merged.get("routes_cnt") or 0), len(dir_route_ids))
+    merged["directions_cnt"] = max(int(merged.get("directions_cnt") or 0), len(directions))
+    merged["modes_csv"] = ",".join(sorted(existing_modes | {d["transport_mode"] for d in directions}))
+    merged["routes_csv"] = ",".join(
+        sorted(existing_routes | {d["route_short_name"] for d in directions}, key=natural_route_key)
+    )
+
+    if not int(merged.get("valid_headways_cnt") or 0):
+        merged["scheduled_departures_per_hour_peak"] = round(
+            sum(d["scheduled_vehicles_per_hour_peak"] for d in directions), 2
+        )
+        merged["scheduled_departures_per_hour_day"] = round(
+            sum(d["scheduled_vehicles_per_hour_day"] for d in directions), 2
+        )
+        merged["scheduled_departures_per_hour_avg"] = round(
+            sum(d["scheduled_vehicles_per_hour_avg"] for d in directions), 2
+        )
+    return merged
+
+
 def build_24h_stop_hourly_profile(
     arr_rows: list[dict[str, Any]],
     wait_rows: list[dict[str, Any]],
+    city_hour_days: dict[int, int] | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     """Формирует полный 24-часовой профиль прибытий и ожидания на остановке [00:00..23:00]."""
     arr_by_hour = {int(r["local_hour"]): r for r in arr_rows}
@@ -342,12 +401,21 @@ def build_24h_stop_hourly_profile(
     for hr in range(24):
         ar = arr_by_hour.get(hr, {})
         wr = wait_by_hour.get(hr, {})
+        total_arr = int(ar.get("total_arrivals_cnt") or 0)
+        obs_days = int(ar.get("observed_days_cnt") or 0)
+        if ar.get("avg_arrivals_cnt") is not None:
+            avg_arr = round(float(ar["avg_arrivals_cnt"]), 2)
+        elif total_arr > 0:
+            denom = max(1, (city_hour_days or {}).get(hr, 0), obs_days)
+            avg_arr = round(total_arr / denom, 2)
+        else:
+            avg_arr = 0.0
         profile.append(
             {
                 "local_hour": hr,
-                "avg_arrivals_cnt": round(float(ar.get("avg_arrivals_cnt") or 0.0), 2),
-                "total_arrivals_cnt": int(ar.get("total_arrivals_cnt") or 0),
-                "observed_days_cnt": int(ar.get("observed_days_cnt") or 0),
+                "avg_arrivals_cnt": avg_arr,
+                "total_arrivals_cnt": total_arr,
+                "observed_days_cnt": obs_days,
                 "awt_min": wr.get("awt_min"),
                 "swt_min": wr.get("swt_min"),
                 "ewt_min": wr.get("ewt_min"),

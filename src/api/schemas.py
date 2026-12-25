@@ -54,12 +54,12 @@ class OverviewKPIs(BaseModel):
     reliability_score: float
     reliability_grade: str
     awt_min: float
-    swt_min: float
-    ewt_min: float
-    headway_adherence_pct: float
+    swt_min: float | None = None
+    ewt_min: float | None = None
+    headway_adherence_pct: float | None = None
     bunching_rate_pct: float
     gap_rate_pct: float
-    commercial_speed_kmh: float
+    commercial_speed_kmh: float | None = None
     completed_trips_cnt: int
     active_vehicles_cnt: int
     observed_routes_cnt: int

@@ -1066,7 +1066,7 @@ class TestTrinoRepositorySQLAndCache:
 
         def fake_query(sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
             executed_sql.append(sql)
-            if "COUNT_IF(CONTAINS(modes_csv, ','))" in sql:
+            if "COUNT_IF(STRPOS(modes_csv, ',') > 0)" in sql:
                 return [{"total_cnt": 100, "active_cnt": 80, "multimodal_cnt": 25, "avg_peak_veh_per_hour": 14.2}]
             if "FROM stops_enriched" in sql:
                 return [
@@ -1118,13 +1118,14 @@ class TestTrinoRepositorySQLAndCache:
                         "eff_day_sched_hw_sec": 500.0,
                     }
                 ]
-            if "city_hour_days" in sql:
+            if "AS active_days" in sql and "fct_stop_arrivals" in sql:
+                return [{"local_hour": 8, "active_days": 2}]
+            if "WITH arr_local AS" in sql:
                 return [
                     {
                         "local_hour": 8,
                         "total_arrivals_cnt": 16,
                         "observed_days_cnt": 2,
-                        "avg_arrivals_cnt": 8.0,
                         "stop_observed_days_cnt": 2,
                     }
                 ]
@@ -1148,13 +1149,18 @@ class TestTrinoRepositorySQLAndCache:
         assert page["total"] == 100
         assert page["items"][0]["routes"] == ["3", "24", "191"]
         assert any("OFFSET 100 LIMIT 50" in q for q in executed_sql)
+        assert any("COUNT_IF(STRPOS(modes_csv, ',') > 0)" in q for q in executed_sql)
+        assert any("ARRAY_DISTINCT(CONCAT(SPLIT(COALESCE(sa.modes_csv" in q for q in executed_sql)
 
         s_detail = repo.get_stop_detail("spb", "s10")
         assert len(s_detail["hourly_profile"]) == 24
+        assert s_detail["hourly_profile"][8]["avg_arrivals_cnt"] == pytest.approx(8.0)
         assert s_detail["directions"][0]["actual_vehicles_per_hour_peak"] == pytest.approx(8.0)
         assert s_detail["corridors"][0]["combined_headway_min"] == pytest.approx(7.5)
         assert len(s_detail["nearby_platforms"]) == 1
         assert s_detail["nearby_platforms"][0]["is_same_name"] is True
+        # city_hour_days query is independent of stop_id so Trino cache is shared across all stops in the city
+        assert any("AS active_days" in q and "stop_id" not in q for q in executed_sql)
 
     def test_encoded_bidirectional_supply_and_operator_null_regularity(self, monkeypatch: pytest.MonkeyPatch):
         # Single platform serving both directions of route 24 must equal two opposite platforms
@@ -1250,6 +1256,11 @@ class TestTrinoRepositorySQLAndCache:
             assert stripped.count("?") == len(params or []), (
                 f"Placeholder mismatch ({stripped.count('?')} != {len(params or [])}) in:\n{sql}"
             )
+            # Trino dialect guards: CONTAINS only accepts arrays (never VARCHAR), OFFSET must precede LIMIT
+            assert "CONTAINS(modes_csv" not in sql, f"Trino CONTAINS() cannot be called on VARCHAR:\n{sql}"
+            assert not re.search(r"\bLIMIT\s+\d+\s+OFFSET\b", stripped, re.IGNORECASE), (
+                f"Trino requires OFFSET before LIMIT:\n{sql}"
+            )
             if "LIMIT 1" in sql and "gtfs_static.stops" in sql:
                 return [{"city_id": "spb", "stop_id": "s1", "stop_name": "Невский", "stop_lat": 59.93, "stop_lon": 30.33}]
             if "route_catalog" in sql and "ORDER BY direction_id ASC" in sql:
@@ -1281,3 +1292,192 @@ class TestTrinoRepositorySQLAndCache:
         repo.list_operators("spb", sla_target_pct=85.0, mode="bus")
         repo.get_pipeline_health()
         assert checked_queries >= 25
+
+    def test_partial_stop_sync_day_type_mode_comparison_and_routes_offset_fallback(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        repo = TrinoAnalyticsRepository(host="localhost", port=8081, user="transit")
+
+        # 1. Partially observed stop: mart_stop_accessibility has 1 route, directions has 2 routes (bus + tram)
+        def partial_stop_query(sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
+            if "LIMIT 1" in sql and "gtfs_static.stops" in sql:
+                return [
+                    {
+                        "city_id": "spb",
+                        "stop_id": "s_hub",
+                        "stop_name": "Площадь Восстания",
+                        "stop_lat": 59.9306,
+                        "stop_lon": 30.3614,
+                        "routes_cnt": 1,
+                        "directions_cnt": 1,
+                        "modes_csv": "bus",
+                        "routes_csv": "24",
+                        "valid_headways_cnt": 50,
+                        "actual_departures_per_hour_peak": 8.0,
+                        "scheduled_departures_per_hour_peak": 8.0,
+                    }
+                ]
+            if "plan_overlaps" in sql:
+                return [
+                    {
+                        "route_id": "24",
+                        "direction_id": 0,
+                        "route_short_name": "24",
+                        "route_long_name": "А24",
+                        "transport_mode": "bus",
+                        "operator_name": "ПАТ",
+                        "destination_stop_name": "Василеостровская",
+                        "arrivals_cnt": 52,
+                        "valid_headways_cnt": 50,
+                        "all_act_hw_sec": 450.0,
+                        "eff_all_sched_hw_sec": 450.0,
+                        "eff_peak_act_hw_sec": 450.0,
+                        "eff_peak_sched_hw_sec": 450.0,
+                    },
+                    {
+                        "route_id": "t3",
+                        "direction_id": 0,
+                        "route_short_name": "3",
+                        "route_long_name": "Трамвай 3",
+                        "transport_mode": "tram",
+                        "operator_name": "ГЭТ",
+                        "destination_stop_name": "Сенная",
+                        "arrivals_cnt": 0,
+                        "valid_headways_cnt": 0,
+                        "eff_peak_sched_hw_sec": 600.0,
+                    },
+                ]
+            return []
+
+        monkeypatch.setattr(repo, "_query", partial_stop_query)
+        detail = repo.get_stop_detail("spb", "s_hub")
+        assert detail["summary"]["routes_cnt"] == 2
+        assert detail["summary"]["directions_cnt"] == 2
+        assert detail["summary"]["modes"] == ["bus", "tram"]
+        assert detail["summary"]["routes"] == ["3", "24"]
+        # Apples-to-apples supply delivery preserved from observed mart row
+        assert detail["summary"]["supply_delivery_pct"] == pytest.approx(100.0)
+
+        # 2. list_routes fallback COUNT(*) when offset >= total
+        seen_route_sql: list[str] = []
+
+        def offset_past_end_query(sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
+            seen_route_sql.append(sql)
+            if "SELECT COUNT(*) AS cnt" in sql:
+                return [{"cnt": 12}]
+            return []
+
+        monkeypatch.setattr(repo, "_query", offset_past_end_query)
+        page = repo.list_routes("spb", limit=10, offset=50)
+        assert page["total"] == 12
+        assert page["items"] == []
+        assert len(seen_route_sql) == 2
+
+        # 3. get_overview with day_type filters mode_comparison via mart_city_daily_kpis & handles None adherence
+        overview_sql: list[str] = []
+
+        def day_type_overview_query(sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
+            overview_sql.append(sql)
+            if "FROM iceberg.dwh.mart_hourly_performance" in sql and "GROUP BY local_hour" in sql:
+                return [
+                    {
+                        "local_hour": 10,
+                        "time_band": "midday",
+                        "valid_headways_cnt": 100,
+                        "matched_headways_cnt": 0,
+                        "awt_min": 6.0,
+                        "swt_min": None,
+                        "ewt_min": None,
+                        "headway_adherence_pct": None,
+                        "bunching_rate_pct": 0.0,
+                        "gap_rate_pct": 0.0,
+                    }
+                ]
+            if "COUNT(DISTINCT vehicle_id) AS veh_cnt" in sql:
+                return [{"routes_cnt": 14, "veh_cnt": 42}]
+            if "COUNT(DISTINCT vehicle_id) AS active_vehicles_cnt" in sql:
+                return [{"transport_mode": "bus", "active_vehicles_cnt": 42, "routes_cnt": 14}]
+            if "MAX(observed_routes_cnt) AS routes_cnt" in sql:
+                return [
+                    {
+                        "transport_mode": "bus",
+                        "routes_cnt": 10,
+                        "completed_trips_cnt": 50,
+                        "reliability_score": 82.0,
+                        "ewt_min": 0.5,
+                        "headway_adherence_pct": 85.0,
+                        "bunching_rate_pct": 3.0,
+                        "gap_rate_pct": 4.0,
+                        "commercial_speed_kmh": 19.0,
+                    }
+                ]
+            return []
+
+        monkeypatch.setattr(repo, "_query", day_type_overview_query)
+        ov = repo.get_overview("spb", day_type="weekend")
+        # Unmatched adherence falls back to 50 (not 0), yielding 0.4*50 + 25 + 20 + 15 = 80.0
+        assert ov["kpis"]["reliability_score"] == pytest.approx(80.0)
+        assert ov["kpis"]["swt_min"] is None
+        assert ov["kpis"]["ewt_min"] is None
+        assert ov["kpis"]["headway_adherence_pct"] is None
+        assert ov["kpis"]["observed_routes_cnt"] == 14
+        assert ov["kpis"]["active_vehicles_cnt"] == 42
+        # mode_comparison uses exact distinct routes_cnt from mart_headways (14, not single-day MAX 10)
+        assert ov["mode_comparison"][0]["transport_mode"] == "bus"
+        assert ov["mode_comparison"][0]["routes_cnt"] == 14
+        assert ov["mode_comparison"][0]["active_vehicles_cnt"] == 42
+        assert any("mart_city_daily_kpis" in q and "day_type = ?" in q and "GROUP BY transport_mode" in q for q in overview_sql)
+
+        # 4. Unobserved stop must have supply_delivery_pct=None (not 0.0%) and merged routes_cnt >= len(routes)
+        from src.api.helpers import format_stop_summary_row
+
+        unobs = format_stop_summary_row(
+            {
+                "stop_id": "u1",
+                "stop_name": "Тихая",
+                "stop_lat": 59.9,
+                "stop_lon": 30.3,
+                "routes_cnt": 1,
+                "directions_cnt": 1,
+                "modes_csv": "bus,tram",
+                "routes_csv": "24,3",
+                "valid_headways_cnt": 0,
+                "actual_departures_per_hour_peak": 0.0,
+                "scheduled_departures_per_hour_peak": 12.0,
+            },
+            "spb",
+        )
+        assert unobs["supply_delivery_pct"] is None
+        assert unobs["routes_cnt"] == 2
+        assert unobs["directions_cnt"] == 2
+        assert unobs["routes"] == ["3", "24"]
+
+        # 5. Whitespace-only search must not emit useless LIKE clauses
+        ws_sql: list[str] = []
+        monkeypatch.setattr(repo, "_query", lambda sql, params=None: (ws_sql.append(sql), [])[1])
+        repo.list_routes("spb", search="   ")
+        repo.list_stops("spb", search="   ")
+        repo.list_bottlenecks("spb", search="   ")
+        assert all("LIKE ?" not in q for q in ws_sql)
+
+        # 6. compute_location_score sorts route numbers naturally
+        loc = compute_location_score(
+            59.9343,
+            30.3351,
+            500,
+            [
+                {
+                    "stop_id": "s1",
+                    "stop_name": "Центр",
+                    "stop_lat": 59.9343,
+                    "stop_lon": 30.3351,
+                    "routes_cnt": 3,
+                    "modes_csv": "bus",
+                    "routes_csv": "191,24,3,3А",
+                    "actual_departures_per_hour_peak": 12.0,
+                    "scheduled_departures_per_hour_peak": 12.0,
+                    "actual_departures_per_hour_day": 10.0,
+                }
+            ],
+        )
+        assert loc["stops"][0]["routes"] == ["3", "3А", "24", "191"]

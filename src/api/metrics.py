@@ -3,9 +3,19 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Sequence
 
 from src.utils import haversine_m
+
+_LEADING_INT_RE = re.compile(r"^(\d+)(.*)$")
+
+
+def natural_route_key(short_name: str) -> tuple[int, int, str]:
+    """Ключ естественной сортировки номеров маршрутов: 1, 2, 3, 3А, 10, 24, 191."""
+    s = short_name.strip()
+    m = _LEADING_INT_RE.match(s)
+    return (0, int(m.group(1)), m.group(2)) if m else (1, 0, s)
 
 # Пешеходные константы транспортного планирования:
 # Коэффициент непрямолинейности уличной сети (Manhattan / street-grid detour) и скорость ходьбы 4.5 км/ч (75 м/мин)
@@ -236,7 +246,10 @@ def compute_location_score(
         weight = pedestrian_distance_weight(dist_m, float(radius_m))
 
         modes = [m.strip() for m in str(s.get("modes_csv") or "").split(",") if m.strip()]
-        routes = [r.strip() for r in str(s.get("routes_csv") or "").split(",") if r.strip()]
+        routes = sorted(
+            {r.strip() for r in str(s.get("routes_csv") or "").split(",") if r.strip()},
+            key=natural_route_key,
+        )
         for m in modes:
             modes_seen.add(m)
 

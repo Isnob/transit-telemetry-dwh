@@ -17,11 +17,11 @@ ordered_arrivals AS (
         a.arrival_ts,
         LAG(a.arrival_ts) OVER (
             PARTITION BY a.city_id, a.route_id, a.direction_id, a.stop_id
-            ORDER BY a.arrival_ts
+            ORDER BY a.arrival_ts, a.vehicle_id, a.trip_id
         ) AS prev_arrival_ts,
         LAG(a.vehicle_id) OVER (
             PARTITION BY a.city_id, a.route_id, a.direction_id, a.stop_id
-            ORDER BY a.arrival_ts
+            ORDER BY a.arrival_ts, a.vehicle_id, a.trip_id
         ) AS prev_vehicle_id,
         ROW_NUMBER() OVER (
             PARTITION BY a.city_id, a.route_id, a.direction_id, a.stop_id
@@ -65,7 +65,7 @@ observed_dates AS (
         arr_dow
     FROM arrivals_prepared
 ),
-plan_by_date_band AS (
+plan_calendar_eval AS (
     SELECT
         od.city_id,
         od.arr_date,
@@ -73,84 +73,39 @@ plan_by_date_band AS (
         hp.direction_id,
         hp.start_sec,
         hp.end_sec,
-        -- Точное совпадение с активным календарём (с учётом calendar_dates и битых end_date в SPb)
-        SUM(
-            CASE
-                WHEN (
-                    cd.exception_type = 1
-                    OR (
-                        cd.exception_type IS DISTINCT FROM 2
-                        AND c.service_id IS NOT NULL
-                        AND od.arr_date >= c.start_date
-                        AND (c.end_date < c.start_date OR od.arr_date <= c.end_date)
-                        AND CASE od.arr_dow
-                            WHEN 1 THEN c.monday
-                            WHEN 2 THEN c.tuesday
-                            WHEN 3 THEN c.wednesday
-                            WHEN 4 THEN c.thursday
-                            WHEN 5 THEN c.friday
-                            WHEN 6 THEN c.saturday
-                            WHEN 7 THEN c.sunday
-                        END = 1
-                    )
-                )
-                THEN CAST(hp.scheduled_headway_sec AS DOUBLE)
-            END
-        ) AS exact_sum,
-        COUNT(
-            CASE
-                WHEN (
-                    cd.exception_type = 1
-                    OR (
-                        cd.exception_type IS DISTINCT FROM 2
-                        AND c.service_id IS NOT NULL
-                        AND od.arr_date >= c.start_date
-                        AND (c.end_date < c.start_date OR od.arr_date <= c.end_date)
-                        AND CASE od.arr_dow
-                            WHEN 1 THEN c.monday
-                            WHEN 2 THEN c.tuesday
-                            WHEN 3 THEN c.wednesday
-                            WHEN 4 THEN c.thursday
-                            WHEN 5 THEN c.friday
-                            WHEN 6 THEN c.saturday
-                            WHEN 7 THEN c.sunday
-                        END = 1
-                    )
-                )
-                THEN hp.scheduled_headway_sec
-            END
-        ) AS exact_cnt,
+        CAST(hp.scheduled_headway_sec AS DOUBLE) AS scheduled_headway_sec,
         -- Fallback по дню недели на случай устаревшего GTFS Static (прозрачно помечается schedule_match_type)
-        SUM(
-            CASE
-                WHEN c.service_id IS NOT NULL
-                 AND CASE od.arr_dow
-                     WHEN 1 THEN c.monday
-                     WHEN 2 THEN c.tuesday
-                     WHEN 3 THEN c.wednesday
-                     WHEN 4 THEN c.thursday
-                     WHEN 5 THEN c.friday
-                     WHEN 6 THEN c.saturday
-                     WHEN 7 THEN c.sunday
-                 END = 1
-                THEN CAST(hp.scheduled_headway_sec AS DOUBLE)
-            END
-        ) AS dow_sum,
-        COUNT(
-            CASE
-                WHEN c.service_id IS NOT NULL
-                 AND CASE od.arr_dow
-                     WHEN 1 THEN c.monday
-                     WHEN 2 THEN c.tuesday
-                     WHEN 3 THEN c.wednesday
-                     WHEN 4 THEN c.thursday
-                     WHEN 5 THEN c.friday
-                     WHEN 6 THEN c.saturday
-                     WHEN 7 THEN c.sunday
-                 END = 1
-                THEN hp.scheduled_headway_sec
-            END
-        ) AS dow_cnt
+        (
+            c.service_id IS NOT NULL
+            AND CASE od.arr_dow
+                WHEN 1 THEN c.monday
+                WHEN 2 THEN c.tuesday
+                WHEN 3 THEN c.wednesday
+                WHEN 4 THEN c.thursday
+                WHEN 5 THEN c.friday
+                WHEN 6 THEN c.saturday
+                WHEN 7 THEN c.sunday
+            END = 1
+        ) AS is_dow_match,
+        -- Точное совпадение с активным календарём (с учётом calendar_dates и битых end_date в SPb)
+        (
+            COALESCE(cd.exception_type = 1, FALSE)
+            OR (
+                cd.exception_type IS DISTINCT FROM 2
+                AND c.service_id IS NOT NULL
+                AND od.arr_date >= c.start_date
+                AND (c.end_date < c.start_date OR od.arr_date <= c.end_date)
+                AND CASE od.arr_dow
+                    WHEN 1 THEN c.monday
+                    WHEN 2 THEN c.tuesday
+                    WHEN 3 THEN c.wednesday
+                    WHEN 4 THEN c.thursday
+                    WHEN 5 THEN c.friday
+                    WHEN 6 THEN c.saturday
+                    WHEN 7 THEN c.sunday
+                END = 1
+            )
+        ) AS is_exact_match
     FROM observed_dates od
     JOIN {{ ref('route_headways_plan') }} hp
         ON hp.city_id = od.city_id
@@ -161,35 +116,28 @@ plan_by_date_band AS (
         ON cd.city_id = hp.city_id
        AND cd.service_id = hp.service_id
        AND cd.date = od.arr_date
+),
+plan_by_date_band AS (
+    SELECT
+        city_id,
+        arr_date,
+        route_id,
+        direction_id,
+        start_sec,
+        end_sec,
+        SUM(CASE WHEN is_exact_match THEN scheduled_headway_sec END) AS exact_sum,
+        COUNT_IF(is_exact_match) AS exact_cnt,
+        SUM(CASE WHEN is_dow_match THEN scheduled_headway_sec END) AS dow_sum,
+        COUNT_IF(is_dow_match) AS dow_cnt
+    FROM plan_calendar_eval
+    WHERE is_exact_match OR is_dow_match
     GROUP BY
-        od.city_id,
-        od.arr_date,
-        hp.route_id,
-        hp.direction_id,
-        hp.start_sec,
-        hp.end_sec
-    HAVING
-        COUNT(
-            CASE
-                WHEN cd.exception_type = 1
-                THEN hp.scheduled_headway_sec
-            END
-        ) > 0
-        OR COUNT(
-            CASE
-                WHEN c.service_id IS NOT NULL
-                 AND CASE od.arr_dow
-                     WHEN 1 THEN c.monday
-                     WHEN 2 THEN c.tuesday
-                     WHEN 3 THEN c.wednesday
-                     WHEN 4 THEN c.thursday
-                     WHEN 5 THEN c.friday
-                     WHEN 6 THEN c.saturday
-                     WHEN 7 THEN c.sunday
-                 END = 1
-                THEN hp.scheduled_headway_sec
-            END
-        ) > 0
+        city_id,
+        arr_date,
+        route_id,
+        direction_id,
+        start_sec,
+        end_sec
 ),
 with_plan AS (
     SELECT

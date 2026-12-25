@@ -143,6 +143,34 @@ export function fmtNum(val: number | null | undefined, digits = 1): string {
   return val.toFixed(digits);
 }
 
+export function fmtPct(val: number | null | undefined, digits = 1): string {
+  if (val === null || val === undefined || Number.isNaN(val)) return "—";
+  return `${val.toFixed(digits)}%`;
+}
+
+export function fmtSpeed(val: number | null | undefined, digits = 1): string {
+  if (val === null || val === undefined || Number.isNaN(val)) return "—";
+  return `${val.toFixed(digits)} км/ч`;
+}
+
+export function formatCorridorLabel(dir: {
+  destination_stop_name?: string | null;
+  is_circular?: boolean;
+  direction_id: number;
+}): string {
+  const dest = dir.destination_stop_name;
+  if (dir.is_circular && dest) return `↻ ${dest} (кольцо)`;
+  if (dest) return `→ ${dest}`;
+  return fmtDirectionLabel(dir.direction_id);
+}
+
+export function ewtColorClass(ewt: number | null | undefined): string {
+  if (ewt === null || ewt === undefined || Number.isNaN(ewt)) return "text-slate-400";
+  if (ewt >= 2.0) return "text-red-700";
+  if (ewt >= 1.1) return "text-amber-700";
+  return "text-emerald-700";
+}
+
 export function fmtInt(val: number | null | undefined): string {
   if (val === null || val === undefined || Number.isNaN(val)) return "—";
   return new Intl.NumberFormat("ru-RU").format(Math.round(val));

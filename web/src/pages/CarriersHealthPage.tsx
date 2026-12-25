@@ -13,7 +13,7 @@ import {
 } from "recharts";
 import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Database, Layers, ShieldAlert } from "lucide-react";
 import { api } from "../lib/api";
-import { fmtInt, fmtNum, fmtSigned, getModeMeta, pluralRu } from "../lib/format";
+import { fmtInt, fmtSigned, fmtSpeed, getModeMeta, pluralRu } from "../lib/format";
 import type {
   DataSourceMeta,
   OperatorSLARow,
@@ -62,23 +62,29 @@ export function CarriersHealthPage({
   const [operators, setOperators] = useState<OperatorSLARow[]>([]);
   const [healthRows, setHealthRows] = useState<PipelineHealthRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     const ctrl = new AbortController();
     setLoading(true);
+    setError(null);
     Promise.all([
       api.getOperators(cityId, slaTarget, mode, ctrl.signal),
       api.getPipelineHealth(ctrl.signal),
     ])
       .then(([opsRes, healthRes]) => {
+        if (ctrl.signal.aborted) return;
         setOperators(opsRes.items);
         setHealthRows(healthRes.cities);
         onDataSource(opsRes.data_source);
       })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
+        setError(err instanceof Error ? err.message : "Ошибка загрузки данных перевозчиков и DWH");
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false);
+      });
     return () => ctrl.abort();
   }, [cityId, slaTarget, mode, onDataSource]);
 
@@ -151,6 +157,10 @@ export function CarriersHealthPage({
           </div>
         )}
       </div>
+
+      {error && (
+        <div className="m3e-card border-red-200 bg-red-50/90 p-4 text-xs text-red-800">{error}</div>
+      )}
 
       {tab === "sla" ? (
         <div className="space-y-5">
@@ -242,7 +252,7 @@ export function CarriersHealthPage({
                             {op.operator_name}
                           </div>
                           <div className="text-[11px] text-slate-400">
-                            {op.routes_cnt} маршр. · {fmtInt(op.completed_trips_cnt)} рейсов · {fmtNum(op.avg_commercial_speed_kmh, 1)} км/ч
+                            {op.routes_cnt} маршр. · {fmtInt(op.completed_trips_cnt)} рейсов · {fmtSpeed(op.avg_commercial_speed_kmh)}
                           </div>
                         </td>
                         <td className="px-3 py-3">

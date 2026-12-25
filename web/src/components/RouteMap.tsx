@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import type { BottleneckSegment, RouteStopProfilePoint } from "../types/api";
-import { escapeHtml, fmtSigned, speedToColor, TILE_ATTR, TILE_URL } from "../lib/format";
+import { escapeHtml, fmtPct, fmtSigned, fmtSpeed, speedToColor, TILE_ATTR, TILE_URL } from "../lib/format";
 
 interface RouteMapProps {
   trackCoords: [number, number][];
@@ -88,7 +88,7 @@ export function RouteMap({
       line.bindTooltip(
         `<div style="min-width:170px">
           <div style="font-weight:600;margin-bottom:2px">${escapeHtml(seg.from_stop_name)} → ${escapeHtml(seg.to_stop_name)}</div>
-          <div style="color:#475569">Медиана: <b>${seg.median_speed_kmh.toFixed(1)} км/ч</b> · Пик: ${seg.peak_median_speed_kmh?.toFixed(1) ?? "—"} км/ч</div>
+          <div style="color:#475569">Медиана: <b>${seg.median_speed_kmh.toFixed(1)} км/ч</b> · Пик: ${fmtSpeed(seg.peak_median_speed_kmh)}</div>
           <div style="color:#64748B">TTI ${seg.travel_time_index.toFixed(2)}× · BTI ${seg.buffer_time_index.toFixed(2)} · ${seg.dist_m} м</div>
         </div>`,
         { sticky: true },
@@ -111,7 +111,7 @@ export function RouteMap({
         `<div style="min-width:165px">
           <div style="font-weight:600">#${s.stop_order} · ${escapeHtml(s.stop_name)}</div>
           <div style="color:#475569">1D-позиция: ${(s.stop_pos * 100).toFixed(0)}% · EWT: ${fmtSigned(s.ewt_min, 2, " мин")}</div>
-          <div style="color:#64748B">Пачки: ${s.bunching_rate_pct?.toFixed(1) ?? "—"}% · Интервал: ${s.avg_actual_headway_min?.toFixed(1) ?? "—"} мин</div>
+          <div style="color:#64748B">Пачки: ${fmtPct(s.bunching_rate_pct)} · Интервал: ${s.avg_actual_headway_min !== null ? `${s.avg_actual_headway_min.toFixed(1)} мин` : "—"}</div>
         </div>`,
       );
       marker.on("click", () => onSelectStopRef.current?.(s.stop_id));

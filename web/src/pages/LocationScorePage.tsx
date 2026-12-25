@@ -69,22 +69,28 @@ export function LocationScorePage({
 
   const [data, setData] = useState<LocationScoreResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [showApi, setShowApi] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     const ctrl = new AbortController();
     setLoading(true);
+    setError(null);
     api
       .getLocationScore(city.city_id, coords.lat, coords.lon, radiusM, ctrl.signal)
       .then((res) => {
+        if (ctrl.signal.aborted) return;
         setData(res);
         onDataSource(res.data_source);
       })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
+        setError(err instanceof Error ? err.message : "Ошибка расчёта доступности точки");
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false);
+      });
     return () => ctrl.abort();
   }, [city.city_id, coords.lat, coords.lon, radiusM, onDataSource]);
 
@@ -164,6 +170,9 @@ export function LocationScorePage({
       </div>
 
       {/* Optional Live B2B REST API Drawer */}
+      {error && (
+        <div className="m3e-card border-red-200 bg-red-50/90 p-4 text-xs text-red-800">{error}</div>
+      )}
       {showApi && (
         <div className="rounded-[24px] border border-slate-800 bg-[#0D1626] p-4 text-xs text-slate-200 shadow-lg">
           <div className="flex items-center justify-between gap-2">

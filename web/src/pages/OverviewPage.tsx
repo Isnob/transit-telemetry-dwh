@@ -5,7 +5,9 @@ import {
   fmtDurationSec,
   fmtInt,
   fmtNum,
+  fmtPct,
   fmtSigned,
+  fmtSpeed,
   getModeMeta,
   pluralRu,
 } from "../lib/format";
@@ -53,6 +55,7 @@ export function OverviewPage({
     api
       .getOverview(cityId, { mode, dayType }, ctrl.signal)
       .then((res) => {
+        if (ctrl.signal.aborted) return;
         setData(res);
         onDataSource(res.data_source);
       })
@@ -60,7 +63,9 @@ export function OverviewPage({
         if (err instanceof DOMException && err.name === "AbortError") return;
         setError(err instanceof Error ? err.message : "Не удалось загрузить обзор сети");
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false);
+      });
     return () => ctrl.abort();
   }, [cityId, mode, dayType, onDataSource]);
 
@@ -104,13 +109,14 @@ export function OverviewPage({
         : kpis.reliability_score >= 58
           ? "amber"
           : "red";
-  const ewtAccent = !hasObservations
-    ? "default"
-    : kpis.ewt_min <= 0.9
-      ? "emerald"
-      : kpis.ewt_min <= 1.8
-        ? "amber"
-        : "red";
+  const ewtAccent =
+    !hasObservations || kpis.ewt_min === null
+      ? "default"
+      : kpis.ewt_min <= 0.9
+        ? "emerald"
+        : kpis.ewt_min <= 1.8
+          ? "amber"
+          : "red";
 
   return (
     <div className="space-y-5">
@@ -143,12 +149,14 @@ export function OverviewPage({
         <KpiCard
           label="Лишнее ожидание (EWT)"
           value={hasObservations ? fmtSigned(kpis.ewt_min, 2) : "—"}
-          unit={hasObservations ? "мин" : undefined}
+          unit={hasObservations && kpis.ewt_min !== null ? "мин" : undefined}
           accent={ewtAccent}
           subtitle={
-            hasObservations
+            hasObservations && kpis.swt_min !== null
               ? `Факт ${fmtNum(kpis.awt_min, 2)} мин vs по графику ${fmtNum(kpis.swt_min, 2)} мин`
-              : "Нет совпадений с расписанием"
+              : hasObservations
+                ? `Факт ${fmtNum(kpis.awt_min, 2)} мин · нет совпадений с расписанием`
+                : "Нет совпадений с расписанием"
           }
           help={{
             description:
@@ -159,9 +167,9 @@ export function OverviewPage({
         />
         <KpiCard
           label="Прибытие по графику"
-          value={hasObservations ? `${fmtNum(kpis.headway_adherence_pct, 1)}%` : "—"}
+          value={hasObservations ? fmtPct(kpis.headway_adherence_pct) : "—"}
           accent={
-            !hasObservations
+            !hasObservations || kpis.headway_adherence_pct === null
               ? "default"
               : kpis.headway_adherence_pct >= 80
                 ? "emerald"
@@ -199,8 +207,8 @@ export function OverviewPage({
         />
         <KpiCard
           label="Средняя скорость"
-          value={kpis.completed_trips_cnt > 0 ? fmtNum(kpis.commercial_speed_kmh, 1) : "—"}
-          unit={kpis.completed_trips_cnt > 0 ? "км/ч" : undefined}
+          value={kpis.completed_trips_cnt > 0 && kpis.commercial_speed_kmh !== null ? fmtNum(kpis.commercial_speed_kmh, 1) : "—"}
+          unit={kpis.completed_trips_cnt > 0 && kpis.commercial_speed_kmh !== null ? "км/ч" : undefined}
           accent="blue"
           subtitle={`${fmtInt(kpis.completed_trips_cnt)} полных рейсов · ${fmtInt(kpis.active_vehicles_cnt)} уник. ТС`}
           help={{
@@ -265,7 +273,7 @@ export function OverviewPage({
                       <div>
                         <span className="block text-slate-400">Скорость</span>
                         <span className="font-mono-num font-semibold text-slate-800">
-                          {fmtNum(m.commercial_speed_kmh, 1)} км/ч
+                          {fmtSpeed(m.commercial_speed_kmh)}
                         </span>
                       </div>
                       <div>

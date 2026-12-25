@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowRight, Search, SlidersHorizontal } from "lucide-react";
 import { api } from "../lib/api";
 import { fmtDec, fmtDurationSec, fmtInt, fmtNum } from "../lib/format";
+import { useDebouncedValue } from "../lib/useDebouncedValue";
 import type {
   BottleneckClass,
   BottleneckSegment,
@@ -66,6 +67,7 @@ export function BottlenecksPage({
 
   const [minTrips, setMinTrips] = useState<number>(10);
   const [colorBy, setColorBy] = useState<BottleneckColorMetric>("speed");
+  const debouncedSearch = useDebouncedValue(searchQuery, 250);
   const [selected, setSelected] = useState<BottleneckSegment | null>(
     initialSegment && initialSegment.city_id === city.city_id ? initialSegment : null,
   );
@@ -89,7 +91,7 @@ export function BottlenecksPage({
           mode,
           bottleneckClass,
           minTrips,
-          search: searchQuery,
+          search: debouncedSearch,
           sortBy: "severity_score",
           sortDir: "desc",
           limit: 180,
@@ -97,6 +99,7 @@ export function BottlenecksPage({
         ctrl.signal,
       )
       .then((res) => {
+        if (ctrl.signal.aborted) return;
         setItems(res.items);
         setSummaryStats(res.summary_stats);
         onDataSource(res.data_source);
@@ -113,9 +116,11 @@ export function BottlenecksPage({
         if (err instanceof DOMException && err.name === "AbortError") return;
         setError(err instanceof Error ? err.message : "Ошибка загрузки перегонов");
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false);
+      });
     return () => ctrl.abort();
-  }, [city.city_id, mode, bottleneckClass, minTrips, searchQuery, initialSegmentKey, onDataSource]);
+  }, [city.city_id, mode, bottleneckClass, minTrips, debouncedSearch, initialSegmentKey, onDataSource]);
 
   const handleSelectSegment = (seg: BottleneckSegment) => {
     setSelected(seg);

@@ -19,11 +19,15 @@ from src.api.helpers import (
     format_stop_summary_row,
     headway_to_veh_per_hour,
     hourly_pulse_select_sql,
+    merge_stop_meta_with_directions,
     natural_route_key,
     normalize_value,
     parse_wkt_to_latlon,
     split_csv,
+    sql_ewt,
+    sql_merge_csv,
     sql_page,
+    sql_renewal_wait,
     sql_wavg,
 )
 from src.api.metrics import (
@@ -314,24 +318,9 @@ class TrinoAnalyticsRepository:
                     COUNT(scheduled_headway_sec) AS matched_headways_cnt,
                     AVG(CAST(actual_headway_sec AS DOUBLE)) / 60.0 AS avg_actual_headway_min,
                     AVG(CAST(scheduled_headway_sec AS DOUBLE)) / 60.0 AS avg_scheduled_headway_min,
-                    (
-                        SUM(POWER(CAST(actual_headway_sec AS DOUBLE), 2))
-                        / NULLIF(2.0 * SUM(CAST(actual_headway_sec AS DOUBLE)), 0.0)
-                    ) / 60.0 AS awt_min,
-                    (
-                        SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN POWER(CAST(scheduled_headway_sec AS DOUBLE), 2) END)
-                        / NULLIF(2.0 * SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN CAST(scheduled_headway_sec AS DOUBLE) END), 0.0)
-                    ) / 60.0 AS swt_min,
-                    (
-                        (
-                            SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN POWER(CAST(actual_headway_sec AS DOUBLE), 2) END)
-                            / NULLIF(2.0 * SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN CAST(actual_headway_sec AS DOUBLE) END), 0.0)
-                        )
-                        - (
-                            SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN POWER(CAST(scheduled_headway_sec AS DOUBLE), 2) END)
-                            / NULLIF(2.0 * SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN CAST(scheduled_headway_sec AS DOUBLE) END), 0.0)
-                        )
-                    ) / 60.0 AS ewt_min,
+                    {sql_renewal_wait("actual_headway_sec")} AS awt_min,
+                    {sql_renewal_wait("scheduled_headway_sec", condition="scheduled_headway_sec IS NOT NULL")} AS swt_min,
+                    {sql_ewt()} AS ewt_min,
                     100e0 * AVG(CASE WHEN is_adherent IS NOT NULL THEN CASE WHEN is_adherent THEN 1e0 ELSE 0e0 END END) AS headway_adherence_pct,
                     100e0 * AVG(CASE WHEN is_bunched THEN 1e0 ELSE 0e0 END) AS bunching_rate_pct,
                     100e0 * AVG(CASE WHEN is_gap THEN 1e0 ELSE 0e0 END) AS gap_rate_pct
@@ -380,39 +369,53 @@ class TrinoAnalyticsRepository:
             params,
         )
 
-        def _wavg(items: list[dict[str, Any]], field: str, weight_field: str = "valid_headways_cnt") -> float:
-            num = sum(float(x[field]) * int(x[weight_field] or 0) for x in items if x.get(field) is not None)
-            den = sum(int(x[weight_field] or 0) for x in items if x.get(field) is not None)
-            return num / den if den > 0 else 0.0
+        def _wavg_opt(
+            items: list[dict[str, Any]],
+            field: str,
+            weight_field: str = "valid_headways_cnt",
+            fallback_weight: str | None = None,
+        ) -> float | None:
+            num = 0.0
+            den = 0
+            for x in items:
+                if x.get(field) is None:
+                    continue
+                raw_w = x.get(weight_field)
+                if raw_w is None and fallback_weight:
+                    raw_w = x.get(fallback_weight)
+                w = int(raw_w or 0)
+                num += float(x[field]) * w
+                den += w
+            return num / den if den > 0 else None
 
         if day_type:
             w_tot = sum(int(h["valid_headways_cnt"] or 0) for h in hourly_pulse)
             trips_tot = sum(int(d["completed_trips_cnt"] or 0) for d in daily_trend)
-            awt, swt, ewt = round(_wavg(hourly_pulse, "awt_min"), 2), round(_wavg(hourly_pulse, "swt_min"), 2), round(_wavg(hourly_pulse, "ewt_min"), 2)
-            adh = round(_wavg(hourly_pulse, "headway_adherence_pct"), 1)
-            bunch = round(_wavg(hourly_pulse, "bunching_rate_pct"), 1)
-            gap = round(_wavg(hourly_pulse, "gap_rate_pct"), 1)
-            spd = round(_wavg(daily_trend, "commercial_speed_kmh", "completed_trips_cnt"), 1)
-            obs_routes_rows = self._query(
-                f"SELECT COUNT(DISTINCT route_id) AS routes_cnt FROM {self._dwh('mart_hourly_performance')} WHERE {where_sql}",
-                params,
-            )
-            veh_rows = self._query(
+            awt_opt = _wavg_opt(hourly_pulse, "awt_min")
+            swt_opt = _wavg_opt(hourly_pulse, "swt_min", "matched_headways_cnt", "valid_headways_cnt")
+            ewt_opt = _wavg_opt(hourly_pulse, "ewt_min", "matched_headways_cnt", "valid_headways_cnt")
+            adh_opt = _wavg_opt(hourly_pulse, "headway_adherence_pct", "matched_headways_cnt", "valid_headways_cnt")
+            spd_opt = _wavg_opt(daily_trend, "commercial_speed_kmh", "completed_trips_cnt")
+            awt = round(awt_opt, 2) if awt_opt is not None else 0.0
+            swt = round(swt_opt, 2) if swt_opt is not None else None
+            ewt = round(ewt_opt, 2) if ewt_opt is not None else None
+            adh = round(adh_opt, 1) if adh_opt is not None else None
+            bunch = round(_wavg_opt(hourly_pulse, "bunching_rate_pct") or 0.0, 1)
+            gap = round(_wavg_opt(hourly_pulse, "gap_rate_pct") or 0.0, 1)
+            spd = round(spd_opt, 1) if spd_opt is not None else None
+            hw_scope_rows = self._query(
                 f"""
-                SELECT SUM(max_veh) AS veh_cnt
-                FROM (
-                    SELECT transport_mode, MAX(active_vehicles_cnt) AS max_veh
-                    FROM {self._dwh("mart_city_daily_kpis")}
-                    WHERE {where_sql}
-                    GROUP BY transport_mode
-                )
+                SELECT
+                    COUNT(DISTINCT route_id) AS routes_cnt,
+                    COUNT(DISTINCT vehicle_id) AS veh_cnt
+                FROM {self._dwh("mart_headways")}
+                WHERE NOT is_service_break AND {where_sql}
                 """,
                 params,
             )
-            obs_routes = int(obs_routes_rows[0]["routes_cnt"] or 0) if obs_routes_rows else 0
-            active_veh = int(veh_rows[0]["veh_cnt"] or 0) if veh_rows else 0
+            obs_routes = int(hw_scope_rows[0]["routes_cnt"] or 0) if hw_scope_rows else 0
+            active_veh = int(hw_scope_rows[0]["veh_cnt"] or 0) if hw_scope_rows else 0
         else:
-            rmw = "COALESCE(matched_headways_cnt, CAST(ROUND(valid_headways_cnt * COALESCE(schedule_match_pct, 100e0) / 100e0) AS BIGINT))"
             kpi_rows = self._query(
                 f"""
                 SELECT
@@ -420,9 +423,9 @@ class TrinoAnalyticsRepository:
                     COALESCE(SUM(completed_trips_cnt), 0) AS completed_trips_cnt,
                     COUNT(DISTINCT route_id) AS observed_routes_cnt,
                     {sql_wavg("awt_min", "valid_headways_cnt", 2)} AS awt_min,
-                    {sql_wavg("swt_min", rmw, 2)} AS swt_min,
-                    {sql_wavg("ewt_min", rmw, 2)} AS ewt_min,
-                    {sql_wavg("headway_adherence_pct", rmw, 1)} AS headway_adherence_pct,
+                    {sql_wavg("swt_min", mw, 2)} AS swt_min,
+                    {sql_wavg("ewt_min", mw, 2)} AS ewt_min,
+                    {sql_wavg("headway_adherence_pct", mw, 1)} AS headway_adherence_pct,
                     {sql_wavg("bunching_rate_pct", "valid_headways_cnt", 1)} AS bunching_rate_pct,
                     {sql_wavg("gap_rate_pct", "valid_headways_cnt", 1)} AS gap_rate_pct,
                     {sql_wavg("commercial_speed_kmh", "completed_trips_cnt", 1)} AS commercial_speed_kmh
@@ -436,12 +439,12 @@ class TrinoAnalyticsRepository:
             trips_tot = int(kr.get("completed_trips_cnt") or 0)
             obs_routes = int(kr.get("observed_routes_cnt") or 0)
             awt = float(kr["awt_min"]) if kr.get("awt_min") is not None else 0.0
-            swt = float(kr["swt_min"]) if kr.get("swt_min") is not None else 0.0
-            ewt = float(kr["ewt_min"]) if kr.get("ewt_min") is not None else 0.0
-            adh = float(kr["headway_adherence_pct"]) if kr.get("headway_adherence_pct") is not None else 0.0
+            swt = float(kr["swt_min"]) if kr.get("swt_min") is not None else None
+            ewt = float(kr["ewt_min"]) if kr.get("ewt_min") is not None else None
+            adh = float(kr["headway_adherence_pct"]) if kr.get("headway_adherence_pct") is not None else None
             bunch = float(kr["bunching_rate_pct"]) if kr.get("bunching_rate_pct") is not None else 0.0
             gap = float(kr["gap_rate_pct"]) if kr.get("gap_rate_pct") is not None else 0.0
-            spd = float(kr["commercial_speed_kmh"]) if kr.get("commercial_speed_kmh") is not None else 0.0
+            spd = float(kr["commercial_speed_kmh"]) if kr.get("commercial_speed_kmh") is not None else None
             veh_total_rows = self._query(
                 f"SELECT COUNT(DISTINCT vehicle_id) AS veh_cnt FROM {self._dwh('mart_headways')} WHERE NOT is_service_break AND {r_where_sql}",
                 r_params,
@@ -454,37 +457,69 @@ class TrinoAnalyticsRepository:
         else:
             rel_score, rel_grade = 0.0, "—"
 
-        mode_veh_rows = self._query(
-            f"""
-            SELECT transport_mode, COUNT(DISTINCT vehicle_id) AS active_vehicles_cnt
-            FROM {self._dwh("mart_headways")}
-            WHERE city_id = ? AND NOT is_service_break
-            GROUP BY transport_mode
-            """,
-            [city_id],
-        )
-        mode_veh_map = {r["transport_mode"]: int(r["active_vehicles_cnt"] or 0) for r in mode_veh_rows}
-        mode_comparison_raw = self._query(
+        m_where_sql, m_params = self._build_filters(city_id, day_type=day_type)
+        mode_hw_rows = self._query(
             f"""
             SELECT
                 transport_mode,
-                COUNT(DISTINCT route_id) AS routes_cnt,
-                SUM(completed_trips_cnt) AS completed_trips_cnt,
-                {sql_wavg("reliability_score", "valid_headways_cnt", 1)} AS reliability_score,
-                {sql_wavg("ewt_min", mw, 2)} AS ewt_min,
-                {sql_wavg("headway_adherence_pct", mw, 1)} AS headway_adherence_pct,
-                {sql_wavg("bunching_rate_pct", "valid_headways_cnt", 1)} AS bunching_rate_pct,
-                {sql_wavg("gap_rate_pct", "valid_headways_cnt", 1)} AS gap_rate_pct,
-                {sql_wavg("commercial_speed_kmh", "completed_trips_cnt", 1)} AS commercial_speed_kmh
-            FROM {self._dwh("mart_route_reliability")}
-            WHERE city_id = ?
+                COUNT(DISTINCT vehicle_id) AS active_vehicles_cnt,
+                COUNT(DISTINCT route_id) AS routes_cnt
+            FROM {self._dwh("mart_headways")}
+            WHERE {m_where_sql} AND NOT is_service_break
             GROUP BY transport_mode
-            ORDER BY reliability_score DESC
             """,
-            [city_id],
+            m_params,
         )
+        mode_veh_map = {r["transport_mode"]: int(r["active_vehicles_cnt"] or 0) for r in mode_hw_rows}
+        mode_routes_map = {r["transport_mode"]: int(r["routes_cnt"] or 0) for r in mode_hw_rows}
+        if day_type:
+            mode_comparison_raw = self._query(
+                f"""
+                SELECT
+                    transport_mode,
+                    MAX(observed_routes_cnt) AS routes_cnt,
+                    SUM(completed_trips_cnt) AS completed_trips_cnt,
+                    {sql_wavg("reliability_score", "valid_headways_cnt", 1)} AS reliability_score,
+                    {sql_wavg("ewt_min", mw, 2)} AS ewt_min,
+                    {sql_wavg("headway_adherence_pct", mw, 1)} AS headway_adherence_pct,
+                    {sql_wavg("bunching_rate_pct", "valid_headways_cnt", 1)} AS bunching_rate_pct,
+                    {sql_wavg("gap_rate_pct", "valid_headways_cnt", 1)} AS gap_rate_pct,
+                    {sql_wavg("commercial_speed_kmh", "completed_trips_cnt", 1)} AS commercial_speed_kmh
+                FROM {self._dwh("mart_city_daily_kpis")}
+                WHERE {m_where_sql}
+                GROUP BY transport_mode
+                ORDER BY reliability_score DESC
+                """,
+                m_params,
+            )
+        else:
+            mode_comparison_raw = self._query(
+                f"""
+                SELECT
+                    transport_mode,
+                    COUNT(DISTINCT route_id) AS routes_cnt,
+                    SUM(completed_trips_cnt) AS completed_trips_cnt,
+                    {sql_wavg("reliability_score", "valid_headways_cnt", 1)} AS reliability_score,
+                    {sql_wavg("ewt_min", mw, 2)} AS ewt_min,
+                    {sql_wavg("headway_adherence_pct", mw, 1)} AS headway_adherence_pct,
+                    {sql_wavg("bunching_rate_pct", "valid_headways_cnt", 1)} AS bunching_rate_pct,
+                    {sql_wavg("gap_rate_pct", "valid_headways_cnt", 1)} AS gap_rate_pct,
+                    {sql_wavg("commercial_speed_kmh", "completed_trips_cnt", 1)} AS commercial_speed_kmh
+                FROM {self._dwh("mart_route_reliability")}
+                WHERE city_id = ?
+                GROUP BY transport_mode
+                ORDER BY reliability_score DESC
+                """,
+                [city_id],
+            )
         mode_comparison = [
-            {**row, "active_vehicles_cnt": mode_veh_map.get(row["transport_mode"], 0)}
+            {
+                **row,
+                "routes_cnt": mode_routes_map.get(row["transport_mode"], int(row.get("routes_cnt") or 0))
+                if day_type
+                else int(row.get("routes_cnt") or 0),
+                "active_vehicles_cnt": mode_veh_map.get(row["transport_mode"], 0),
+            }
             for row in mode_comparison_raw
         ]
 
@@ -631,25 +666,36 @@ class TrinoAnalyticsRepository:
         if direction_id is not None:
             clauses.append("direction_id = ?")
             params.append(direction_id)
-        if search:
-            like = f"%{search.strip().lower()}%"
+        search_clean = (search or "").strip().lower()
+        if search_clean:
+            like = f"%{search_clean}%"
             clauses.append(
                 "(LOWER(route_short_name) LIKE ? OR LOWER(route_long_name) LIKE ? OR LOWER(operator_name) LIKE ?)"
             )
             params.extend([like, like, like])
 
+        where_sql = " AND ".join(clauses)
         rows = self._query(
             f"""
             {base_sql}
             SELECT *, COUNT(*) OVER () AS _total_cnt
             FROM {from_table}
-            WHERE {" AND ".join(clauses)}
+            WHERE {where_sql}
             ORDER BY {order_sql}
             {sql_page(limit, offset)}
             """,
             params,
         )
-        total = int(rows[0]["_total_cnt"]) if rows else 0
+        if rows:
+            total = int(rows[0]["_total_cnt"])
+        elif offset > 0:
+            cnt_rows = self._query(
+                f"{base_sql} SELECT COUNT(*) AS cnt FROM {from_table} WHERE {where_sql}",
+                params,
+            )
+            total = int(cnt_rows[0]["cnt"]) if cnt_rows else 0
+        else:
+            total = 0
         items = [{k: v for k, v in r.items() if k != "_total_cnt"} for r in rows]
         return {"city_id": city_id, "data_source": self.data_source_meta, "total": total, "items": items}
 
@@ -786,7 +832,7 @@ class TrinoAnalyticsRepository:
                         rs.city_id,
                         rs.stop_id,
                         COUNT(DISTINCT rs.route_id) AS gtfs_routes_cnt,
-                        COUNT(*) AS gtfs_directions_cnt,
+                        COUNT(DISTINCT CONCAT(rs.route_id, ':', CAST(rs.direction_id AS VARCHAR))) AS gtfs_directions_cnt,
                         ARRAY_JOIN(ARRAY_SORT(ARRAY_AGG(DISTINCT rc.transport_mode)), ',') AS gtfs_modes_csv,
                         ARRAY_JOIN(ARRAY_SORT(ARRAY_AGG(DISTINCT rc.route_short_name)), ',') AS gtfs_routes_csv
                     FROM {self._dwh("route_stops")} rs
@@ -807,10 +853,10 @@ class TrinoAnalyticsRepository:
                         gs.stop_lat,
                         gs.stop_lon,
                         gs.wheelchair_boarding,
-                        COALESCE(sa.routes_cnt, gsc.gtfs_routes_cnt, 0) AS routes_cnt,
-                        COALESCE(sa.directions_cnt, gsc.gtfs_directions_cnt, 0) AS directions_cnt,
-                        COALESCE(sa.modes_csv, gsc.gtfs_modes_csv, '') AS modes_csv,
-                        COALESCE(sa.routes_csv, gsc.gtfs_routes_csv, '') AS routes_csv,
+                        GREATEST(COALESCE(sa.routes_cnt, 0), COALESCE(gsc.gtfs_routes_cnt, 0)) AS routes_cnt,
+                        GREATEST(COALESCE(sa.directions_cnt, 0), COALESCE(gsc.gtfs_directions_cnt, 0)) AS directions_cnt,
+                        {sql_merge_csv("sa.modes_csv", "gsc.gtfs_modes_csv")} AS modes_csv,
+                        {sql_merge_csv("sa.routes_csv", "gsc.gtfs_routes_csv")} AS routes_csv,
                         COALESCE(sa.valid_headways_cnt, 0) AS valid_headways_cnt,
                         COALESCE(sa.actual_departures_per_hour_peak, 0e0) AS actual_departures_per_hour_peak,
                         COALESCE(sa.scheduled_departures_per_hour_peak, 0e0) AS scheduled_departures_per_hour_peak,
@@ -876,8 +922,9 @@ class TrinoAnalyticsRepository:
         if mode:
             clauses.append("CONTAINS(SPLIT(modes_csv, ','), ?)")
             filter_params.append(mode)
-        if search:
-            like = f"%{search.strip().lower()}%"
+        search_clean = (search or "").strip().lower()
+        if search_clean:
+            like = f"%{search_clean}%"
             clauses.append(
                 "(LOWER(stop_name) LIKE ? OR LOWER(COALESCE(stop_code, '')) LIKE ? "
                 "OR LOWER(stop_id) LIKE ? OR LOWER(routes_csv) LIKE ?)"
@@ -886,6 +933,10 @@ class TrinoAnalyticsRepository:
 
         where_sql = " AND ".join(clauses)
         full_params = [*base_params, *filter_params]
+        if safe_sort in {"stop_name", "routes_cnt", "directions_cnt"}:
+            order_sql = f"{safe_sort} {safe_dir} NULLS LAST, stop_name ASC"
+        else:
+            order_sql = f"CASE WHEN valid_headways_cnt > 0 THEN 0 ELSE 1 END ASC, {safe_sort} {safe_dir} NULLS LAST, stop_name ASC"
 
         stats_rows = self._query(
             f"""
@@ -910,7 +961,7 @@ class TrinoAnalyticsRepository:
             SELECT *
             FROM stops_enriched
             WHERE {where_sql}
-            ORDER BY {safe_sort} {safe_dir} NULLS LAST, stop_name ASC
+            ORDER BY {order_sql}
             {sql_page(limit, offset)}
             """,
             full_params,
@@ -983,13 +1034,7 @@ class TrinoAnalyticsRepository:
                     COUNT_IF(local_hour BETWEEN 7 AND 21) AS day_act_cnt,
                     SUM(CASE WHEN local_hour BETWEEN 7 AND 21 AND scheduled_headway_sec IS NOT NULL THEN CAST(scheduled_headway_sec AS DOUBLE) END) AS day_sched_sum,
                     COUNT_IF(local_hour BETWEEN 7 AND 21 AND scheduled_headway_sec IS NOT NULL) AS day_sched_cnt,
-                    (
-                        SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN POWER(CAST(actual_headway_sec AS DOUBLE), 2) END)
-                        / NULLIF(2.0 * SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN CAST(actual_headway_sec AS DOUBLE) END), 0.0)
-                    ) - (
-                        SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN POWER(CAST(scheduled_headway_sec AS DOUBLE), 2) END)
-                        / NULLIF(2.0 * SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN CAST(scheduled_headway_sec AS DOUBLE) END), 0.0)
-                    ) AS band_ewt_sec,
+                    {sql_ewt(in_minutes=False)} AS band_ewt_sec,
                     COUNT_IF(is_bunched) AS bunched_cnt,
                     COUNT_IF(is_gap) AS gap_cnt,
                     COUNT_IF(is_adherent) AS adherent_cnt,
@@ -1130,18 +1175,24 @@ class TrinoAnalyticsRepository:
             )
         )
 
-        # Почасовой профиль прибытий (с нормировкой на активные дни наблюдений каждого часа в городе)
+        # Кэшируем активные дни наблюдений по часам на уровне города (общий ключ кэша для всех остановок города)
+        city_hour_days_rows = self._query(
+            f"""
+            SELECT
+                hour(at_timezone(from_unixtime(arrival_ts), ?)) AS local_hour,
+                COUNT(DISTINCT date_format(at_timezone(from_unixtime(arrival_ts), ?), '%Y-%m-%d')) AS active_days
+            FROM {self._catalog}.facts.fct_stop_arrivals
+            WHERE city_id = ?
+            GROUP BY 1
+            """,
+            [tz, tz, city_id],
+        )
+        city_hour_days = {int(r["local_hour"]): int(r["active_days"] or 0) for r in city_hour_days_rows}
+
+        # Почасовой профиль прибытий конкретной остановки (сканирует только строки данной остановки)
         hourly_arr_rows = self._query(
             f"""
-            WITH city_hour_days AS (
-                SELECT
-                    hour(at_timezone(from_unixtime(arrival_ts), ?)) AS local_hour,
-                    COUNT(DISTINCT date_format(at_timezone(from_unixtime(arrival_ts), ?), '%Y-%m-%d')) AS active_days
-                FROM {self._catalog}.facts.fct_stop_arrivals
-                WHERE city_id = ?
-                GROUP BY 1
-            ),
-            arr_local AS (
+            WITH arr_local AS (
                 SELECT
                     date_format(at_timezone(from_unixtime(arrival_ts), ?), '%Y-%m-%d') AS service_date,
                     hour(at_timezone(from_unixtime(arrival_ts), ?)) AS local_hour
@@ -1152,19 +1203,13 @@ class TrinoAnalyticsRepository:
                 al.local_hour,
                 COUNT(*) AS total_arrivals_cnt,
                 COUNT(DISTINCT al.service_date) AS observed_days_cnt,
-                ROUND(
-                    CAST(COUNT(*) AS DOUBLE)
-                    / GREATEST(1, COALESCE(MAX(chd.active_days), COUNT(DISTINCT al.service_date))),
-                    2
-                ) AS avg_arrivals_cnt,
                 MAX(tot.total_days) AS stop_observed_days_cnt
             FROM arr_local al
-            LEFT JOIN city_hour_days chd ON chd.local_hour = al.local_hour
             CROSS JOIN (SELECT COUNT(DISTINCT service_date) AS total_days FROM arr_local) tot
             GROUP BY al.local_hour
             ORDER BY al.local_hour ASC
             """,
-            [tz, tz, city_id, tz, tz, city_id, stop_id],
+            [tz, tz, city_id, stop_id],
         )
         hourly_wait_rows = self._query(
             f"""
@@ -1175,24 +1220,9 @@ class TrinoAnalyticsRepository:
                     local_hour,
                     COUNT(*) AS valid_cnt,
                     COUNT(scheduled_headway_sec) AS matched_cnt,
-                    (
-                        SUM(POWER(CAST(actual_headway_sec AS DOUBLE), 2))
-                        / NULLIF(2.0 * SUM(CAST(actual_headway_sec AS DOUBLE)), 0.0)
-                    ) / 60.0 AS awt_min,
-                    (
-                        SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN POWER(CAST(scheduled_headway_sec AS DOUBLE), 2) END)
-                        / NULLIF(2.0 * SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN CAST(scheduled_headway_sec AS DOUBLE) END), 0.0)
-                    ) / 60.0 AS swt_min,
-                    (
-                        (
-                            SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN POWER(CAST(actual_headway_sec AS DOUBLE), 2) END)
-                            / NULLIF(2.0 * SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN CAST(actual_headway_sec AS DOUBLE) END), 0.0)
-                        )
-                        - (
-                            SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN POWER(CAST(scheduled_headway_sec AS DOUBLE), 2) END)
-                            / NULLIF(2.0 * SUM(CASE WHEN scheduled_headway_sec IS NOT NULL THEN CAST(scheduled_headway_sec AS DOUBLE) END), 0.0)
-                        )
-                    ) / 60.0 AS ewt_min,
+                    {sql_renewal_wait("actual_headway_sec")} AS awt_min,
+                    {sql_renewal_wait("scheduled_headway_sec", condition="scheduled_headway_sec IS NOT NULL")} AS swt_min,
+                    {sql_ewt()} AS ewt_min,
                     100e0 * AVG(CASE WHEN is_bunched THEN 1e0 ELSE 0e0 END) AS bunching_rate_pct
                 FROM {self._dwh("mart_headways")}
                 WHERE city_id = ? AND stop_id = ? AND NOT is_service_break
@@ -1211,27 +1241,16 @@ class TrinoAnalyticsRepository:
             [city_id, stop_id],
         )
 
-        hourly_profile, stop_observed_days = build_24h_stop_hourly_profile(hourly_arr_rows, hourly_wait_rows)
+        hourly_profile, stop_observed_days = build_24h_stop_hourly_profile(
+            hourly_arr_rows,
+            hourly_wait_rows,
+            city_hour_days=city_hour_days,
+        )
         corridors, mode_breakdown = aggregate_stop_corridors_and_modes(directions)
 
         stop_meta["total_arrivals_cnt"] = sum(d["arrivals_cnt"] for d in directions)
         stop_meta["observed_days_cnt"] = stop_observed_days
-        if not stop_meta.get("routes_cnt") and directions:
-            stop_meta["routes_cnt"] = len({d["route_id"] for d in directions})
-            stop_meta["directions_cnt"] = len(directions)
-            stop_meta["modes_csv"] = ",".join(sorted({d["transport_mode"] for d in directions}))
-            stop_meta["routes_csv"] = ",".join({d["route_short_name"] for d in directions})
-            stop_meta["scheduled_departures_per_hour_peak"] = round(
-                sum(d["scheduled_vehicles_per_hour_peak"] for d in directions), 2
-            )
-            stop_meta["scheduled_departures_per_hour_day"] = round(
-                sum(d["scheduled_vehicles_per_hour_day"] for d in directions), 2
-            )
-            stop_meta["scheduled_departures_per_hour_avg"] = round(
-                sum(d["scheduled_vehicles_per_hour_avg"] for d in directions), 2
-            )
-
-        summary = format_stop_summary_row(stop_meta, city_id)
+        summary = format_stop_summary_row(merge_stop_meta_with_directions(stop_meta, directions), city_id)
 
         # Соседние и противоположные платформы узла в радиусе 220 м
         slat, slon = summary["stop_lat"], summary["stop_lon"]
@@ -1310,8 +1329,9 @@ class TrinoAnalyticsRepository:
         if bottleneck_class:
             clauses.append("bottleneck_class = ?")
             params.append(bottleneck_class)
-        if search:
-            like = f"%{search.strip().lower()}%"
+        search_clean = (search or "").strip().lower()
+        if search_clean:
+            like = f"%{search_clean}%"
             clauses.append(
                 "(LOWER(route_short_name) LIKE ? OR LOWER(from_stop_name) LIKE ? OR LOWER(to_stop_name) LIKE ?)"
             )

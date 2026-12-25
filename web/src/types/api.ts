@@ -38,12 +38,12 @@ export interface OverviewKPIs {
   reliability_score: number;
   reliability_grade: ReliabilityGrade;
   awt_min: number;
-  swt_min: number;
-  ewt_min: number;
-  headway_adherence_pct: number;
+  swt_min: number | null;
+  ewt_min: number | null;
+  headway_adherence_pct: number | null;
   bunching_rate_pct: number;
   gap_rate_pct: number;
-  commercial_speed_kmh: number;
+  commercial_speed_kmh: number | null;
   completed_trips_cnt: number;
   active_vehicles_cnt: number;
   observed_routes_cnt: number;

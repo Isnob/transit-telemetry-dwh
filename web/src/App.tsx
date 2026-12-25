@@ -223,6 +223,22 @@ export function App() {
     }));
   }, [navigate]);
 
+  const handleOpenLocation = useCallback(
+    (lat: number, lon: number) => {
+      navigate((prev) => ({
+        ...prev,
+        section: "location",
+        routeId: null,
+        directionId: null,
+        stopId: null,
+        lat,
+        lon,
+        radiusM: prev.radiusM ?? 500,
+      }));
+    },
+    [navigate],
+  );
+
   const handleOpenBottleneck = useCallback(
     (seg: BottleneckSegment) => {
       setSelectedBottleneckObj(seg);
@@ -467,6 +483,7 @@ export function App() {
                   includeUnobserved={routeState.includeUnobserved}
                   onToggleIncludeUnobserved={(next: boolean) => navigate({ includeUnobserved: next })}
                   onOpenRoute={handleOpenRoute}
+                  onOpenLocation={handleOpenLocation}
                   onDataSource={handleDataSource}
                 />
               )}

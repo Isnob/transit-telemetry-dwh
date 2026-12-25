@@ -893,7 +893,7 @@ class TrinoAnalyticsRepository:
             SELECT
                 COUNT(*) AS total_cnt,
                 COUNT_IF(valid_headways_cnt > 0) AS active_cnt,
-                COUNT_IF(CONTAINS(modes_csv, ',')) AS multimodal_cnt,
+                COUNT_IF(STRPOS(modes_csv, ',') > 0) AS multimodal_cnt,
                 ROUND(AVG(CASE WHEN actual_departures_per_hour_peak > 0 THEN actual_departures_per_hour_peak END), 1) AS avg_peak_veh_per_hour,
                 ROUND(AVG(stop_ewt_min), 2) AS avg_ewt_min,
                 ROUND(AVG(stop_adherence_pct), 1) AS avg_adherence_pct

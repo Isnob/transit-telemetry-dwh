@@ -1,20 +1,8 @@
 -- 1D-профиль надёжности вдоль маршрута (от 0.0 до 1.0): рост EWT и «паровозиков» от старта к финишу (Trino SQL)
-WITH ranked_tracks AS (
-    SELECT
-        city_id,
-        route_id,
-        direction_id,
-        shape_id,
-        ROW_NUMBER() OVER (
-            PARTITION BY city_id, route_id, direction_id
-            ORDER BY length_m DESC, shape_id ASC
-        ) AS rn
-    FROM {{ ref('route_tracks') }}
-),
-main_tracks AS (
+WITH main_tracks AS (
     SELECT city_id, route_id, direction_id, shape_id
-    FROM ranked_tracks
-    WHERE rn = 1
+    FROM {{ ref('route_tracks') }}
+    WHERE is_primary
 ),
 stop_band AS (
     SELECT

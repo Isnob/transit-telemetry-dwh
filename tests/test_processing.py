@@ -101,6 +101,18 @@ class TestDirectionTracker:
         assert tracker.prev_pos == 0.15
         assert tracker.max_pos_in_trip == 0.15
 
+    def test_circular_route_rejects_excessive_wrap_teleport(self):
+        tracker = DirectionTracker(min_trip_sec=180, is_circular=True)
+        positions = [0.01, 0.12, 0.24, 0.36, 0.48, 0.60, 0.72, 0.84, 0.86]
+        for i, pos in enumerate(positions):
+            assert tracker.process_point(1000 + i * 30, pos) is None
+        # Скачок 0.86 -> 0.04 за 20 сек (18% кольца > MAX_JUMP_POS=15%) — телепорт, а не реальный финиш
+        assert tracker.process_point(1260, 0.04) is None
+        assert tracker.prev_pos == 0.86
+        # А плавный доезд 0.94 -> 0.01 (7% кольца) корректно завершает круг
+        assert tracker.process_point(1290, 0.94) is None
+        assert tracker.process_point(1320, 0.01) == (1000, 1320)
+
 
 class TestInterpolateArrivals:
     def test_linear_interpolation_single_and_multiple_stops(self):
@@ -144,3 +156,14 @@ class TestInterpolateArrivals:
         assert interpolate_arrivals(trip, [], [RouteStop("s1", 0.2)]) == []
         assert interpolate_arrivals(trip, [(1000, 0.1)], [RouteStop("s1", 0.2)]) == []
         assert interpolate_arrivals(trip, [(1000, 0.1), (1100, 0.5)], []) == []
+
+    def test_circular_wrap_interpolates_late_stops(self):
+        trip = _make_trip()
+        pings = [(1000, 0.80), (1060, 0.92), (1120, 0.02)]
+        stops = [RouteStop("s_pre", 0.86), RouteStop("s_end", 0.97)]
+
+        arrivals = interpolate_arrivals(trip, pings, stops, is_circular=True)
+
+        assert [a.stop_id for a in arrivals] == ["s_pre", "s_end"]
+        assert arrivals[0].arrival_ts == 1030
+        assert arrivals[1].arrival_ts == 1090

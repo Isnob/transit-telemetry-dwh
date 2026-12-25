@@ -63,7 +63,7 @@ route_by_op AS (
         SUM(completed_trips_cnt) AS completed_trips_cnt,
         ROUND(AVG(commercial_speed_kmh), 1) AS avg_commercial_speed_kmh,
         ROUND(AVG(reliability_score), 1) AS avg_reliability_score,
-        COUNT(DISTINCT CASE WHEN COALESCE(headway_adherence_pct, 0.0) < 85.0 THEN route_id END) AS routes_below_85_sla_cnt
+        COUNT(DISTINCT CASE WHEN headway_adherence_pct IS NOT NULL AND headway_adherence_pct < 85.0 THEN route_id END) AS routes_below_85_sla_cnt
     FROM {{ ref('mart_route_reliability') }}
     GROUP BY city_id, operator_name, transport_mode
 )
@@ -85,11 +85,11 @@ SELECT
     r.avg_commercial_speed_kmh,
     r.avg_reliability_score,
     COALESCE(r.routes_below_85_sla_cnt, 0) AS routes_below_85_sla_cnt,
-    ROUND(COALESCE(h.regularity_pct, 0.0) - 85.0, 1) AS sla_gap_vs_85_pp,
+    ROUND(COALESCE(h.regularity_pct, h.no_anomaly_rate_pct, 0.0) - 85.0, 1) AS sla_gap_vs_85_pp,
     CASE
-        WHEN COALESCE(h.regularity_pct, 0.0) >= 85.0 THEN 'low'
-        WHEN COALESCE(h.regularity_pct, 0.0) >= 75.0 THEN 'medium'
-        WHEN COALESCE(h.regularity_pct, 0.0) >= 65.0 THEN 'high'
+        WHEN COALESCE(h.regularity_pct, h.no_anomaly_rate_pct, 0.0) >= 85.0 THEN 'low'
+        WHEN COALESCE(h.regularity_pct, h.no_anomaly_rate_pct, 0.0) >= 75.0 THEN 'medium'
+        WHEN COALESCE(h.regularity_pct, h.no_anomaly_rate_pct, 0.0) >= 65.0 THEN 'high'
         ELSE 'critical'
     END AS penalty_risk_tier
 FROM headway_by_op h

@@ -1,16 +1,18 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import type { BottleneckSegment } from "../types/api";
-import { btiToColor, fmtDurationSec, getModeMeta, speedToColor, ttiToColor } from "../lib/format";
-
-const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-const TILE_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+import {
+  btiToColor,
+  escapeHtml as esc,
+  fmtDurationSec,
+  getModeMeta,
+  speedToColor,
+  TILE_ATTR,
+  TILE_URL,
+  ttiToColor,
+} from "../lib/format";
 
 export type BottleneckColorMetric = "speed" | "tti" | "bti";
-
-function esc(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
 
 function segmentKey(b: BottleneckSegment): string {
   return `${b.route_id}:${b.direction_id}:${b.from_stop_id}:${b.to_stop_id}`;

@@ -11,7 +11,14 @@ from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from src.config import env
-from src.utils import MAX_DIST_DEG, MAX_JUMP_POS, MAX_JUMP_SEC, utc_dt
+from src.utils import (
+    CIRCULAR_END_MAX,
+    CIRCULAR_WRAP_MIN,
+    MAX_DIST_DEG,
+    MAX_JUMP_POS,
+    MAX_JUMP_SEC,
+    utc_dt,
+)
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -20,8 +27,6 @@ if TYPE_CHECKING:
 # Пороги для определения рейса
 START_ZONE_MAX = 0.03       # До 3% маршрута — автобус на стартовой конечной
 FINISH_ZONE_MIN = 0.95      # С 95% маршрута — автобус доехал до финишной конечной
-CIRCULAR_WRAP_MIN = 0.85    # Для кольцевых: прохождение >= 85% перед возвратом в зону старта
-CIRCULAR_END_MAX = 0.05     # Для кольцевых: зона замыкания кольца у общей конечной
 MAX_SILENCE_SEC = 20 * 60   # Пауза > 20 мин (глушилка/парк) сбрасывает текущий старт
 MIN_TRIP_FLOOR_SEC = 3 * 60 # Минимальная длительность даже для коротких маршрутов
 MAX_AVG_SPEED_MS = 18.0     # ~65 км/ч — потолок средней скорости по всему рейсу
@@ -95,9 +100,10 @@ class DirectionTracker:
         )
 
         # 2. Фильтр GPS-телепортов: резкий скачок за короткое время — это глюк, игнорируем
-        if not is_circular_wrap and self.prev_ts is not None and self.prev_pos is not None:
+        if self.prev_ts is not None and self.prev_pos is not None:
             dt = ts - self.prev_ts
-            if dt < MAX_JUMP_SEC and abs(pos - self.prev_pos) > MAX_JUMP_POS:
+            eff_pos = (1.0 + pos) if is_circular_wrap else pos
+            if dt < MAX_JUMP_SEC and abs(eff_pos - self.prev_pos) > MAX_JUMP_POS:
                 return None
 
         finished_trip: tuple[int, int] | None = None
@@ -164,7 +170,7 @@ def _detect_trips_pandas(pdf: pd.DataFrame) -> pd.DataFrame:
     """Выделяет рейсы одного ТС на маршруте внутри Spark-воркера через Apache Arrow."""
     import pandas as pd
 
-    from src.utils import is_closed_loop, line_from_wkt, project_point
+    from src.utils import is_closed_loop, line_from_wkt, prepare_metric_track
 
     columns = [
         "id",
@@ -182,16 +188,23 @@ def _detect_trips_pandas(pdf: pd.DataFrame) -> pd.DataFrame:
     vehicle_id = str(pdf["vehicle_id"].iloc[0])
 
     tracks_raw = json.loads(str(pdf["tracks_json"].iloc[0]))
-    parsed_tracks = [
-        (int(t["direction_id"]), line_from_wkt(str(t["wkt"])), float(t["length_m"]))
-        for t in tracks_raw
-    ]
+    parsed_tracks = []
+    for t in tracks_raw:
+        line = line_from_wkt(str(t["wkt"]))
+        parsed_tracks.append(
+            (
+                int(t["direction_id"]),
+                prepare_metric_track(line),
+                float(t["length_m"]),
+                is_closed_loop(line),
+            )
+        )
     if not parsed_tracks:
         return pd.DataFrame(columns=columns)
 
     trackers = {
-        d_id: DirectionTracker(min_trip_sec_for_length(length_m), is_circular=is_closed_loop(line))
-        for d_id, line, length_m in parsed_tracks
+        d_id: DirectionTracker(min_trip_sec_for_length(length_m), is_circular=circ)
+        for d_id, _, length_m, circ in parsed_tracks
     }
     ordered = pdf.sort_values("event_ts")
 
@@ -202,8 +215,8 @@ def _detect_trips_pandas(pdf: pd.DataFrame) -> pd.DataFrame:
         ordered["lat"].astype(float),
         strict=True,
     ):
-        for d_id, line, _ in parsed_tracks:
-            pos = project_point(line, lon, lat, MAX_DIST_DEG)
+        for d_id, metric_track, _, _ in parsed_tracks:
+            pos = metric_track.project(lon, lat, MAX_DIST_DEG)
             if pos is None:
                 continue
             finished = trackers[d_id].process_point(ts, pos)
@@ -242,7 +255,6 @@ def run_detect_trips(
     catalog: str | None = None,
 ) -> int:
     """Распределённо нарезает GPS-пинги из Iceberg Silver на рейсы и сливает в fct_trips."""
-    from pyspark.sql import Window
     from pyspark.sql import functions as F
     from pyspark.sql.types import (
         IntegerType,
@@ -251,6 +263,8 @@ def run_detect_trips(
         StructField,
         StructType,
     )
+
+    from src.route_geometry import select_main_tracks
 
     target_catalog = catalog or env("ICEBERG_CATALOG")
     trips_table = ensure_trips_table(spark, target_catalog)
@@ -265,12 +279,8 @@ def run_detect_trips(
     if route_id is not None:
         tracks_df = tracks_df.filter(F.col("route_id") == route_id)
 
-    rank_win = Window.partitionBy("city_id", "route_id", "direction_id").orderBy(
-        F.col("length_m").desc(), F.col("shape_id").asc()
-    )
     route_tracks_df = (
-        tracks_df.withColumn("_rn", F.row_number().over(rank_win))
-        .filter(F.col("_rn") == 1)
+        select_main_tracks(tracks_df)
         .groupBy("city_id", "route_id")
         .agg(
             F.to_json(F.collect_list(F.struct("direction_id", "wkt", "length_m"))).alias("tracks_json")

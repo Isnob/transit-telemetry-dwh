@@ -356,12 +356,16 @@ class StubAnalyticsRepository:
         operator: str | None = None,
         search: str | None = None,
         direction_id: int | None = None,
+        include_unobserved: bool = False,
         sort_by: str = "reliability_score",
         sort_dir: str = "asc",
         limit: int = 100,
+        offset: int = 0,
     ) -> dict[str, Any]:
         self._require_city(city_id)
         items = list(self._routes[city_id])
+        if not include_unobserved:
+            items = [r for r in items if r.get("valid_headways_cnt", 0) > 0]
         if mode:
             items = [r for r in items if r["transport_mode"] == mode]
         if grade:
@@ -374,7 +378,12 @@ class StubAnalyticsRepository:
             q = search.lower()
             items = [r for r in items if q in r["route_short_name"].lower() or q in r["route_long_name"].lower()]
         items.sort(key=lambda r: float(r.get(sort_by) or 0.0), reverse=(sort_dir == "desc"))
-        return {"city_id": city_id, "data_source": self.data_source_meta, "total": len(items), "items": items[:limit]}
+        return {
+            "city_id": city_id,
+            "data_source": self.data_source_meta,
+            "total": len(items),
+            "items": items[offset : offset + limit],
+        }
 
     def get_route_detail(self, city_id: str, route_id: str, direction_id: int | None = None) -> dict[str, Any]:
         self._require_city(city_id)
@@ -471,6 +480,98 @@ class StubAnalyticsRepository:
             "radius_m": radius_m,
             "data_source": self.data_source_meta,
             **result,
+        }
+
+    def list_stops(
+        self,
+        city_id: str,
+        mode: str | None = None,
+        search: str | None = None,
+        include_unobserved: bool = False,
+        sort_by: str = "actual_departures_per_hour_peak",
+        sort_dir: str = "desc",
+        limit: int = 200,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        from src.api.helpers import format_stop_summary_row
+
+        self._require_city(city_id)
+        items = [format_stop_summary_row(s, city_id) for s in self._stops[city_id]]
+        if mode:
+            items = [s for s in items if mode in s["modes"]]
+        if search:
+            q = search.lower()
+            items = [s for s in items if q in s["stop_name"].lower() or any(q in r.lower() for r in s["routes"])]
+        return {
+            "city_id": city_id,
+            "data_source": self.data_source_meta,
+            "total": len(items),
+            "summary_stats": {
+                "active_stops_cnt": len(items),
+                "multimodal_stops_cnt": sum(1 for s in items if len(s["modes"]) > 1),
+                "avg_peak_veh_per_hour": items[0]["actual_departures_per_hour_peak"] if items else 0.0,
+                "avg_ewt_min": items[0]["stop_ewt_min"] or 0.0 if items else 0.0,
+                "avg_adherence_pct": items[0]["stop_adherence_pct"] or 0.0 if items else 0.0,
+            },
+            "items": items[offset : offset + limit],
+        }
+
+    def get_stop_detail(self, city_id: str, stop_id: str) -> dict[str, Any]:
+        from src.api.helpers import (
+            aggregate_stop_corridors_and_modes,
+            build_24h_stop_hourly_profile,
+            format_stop_summary_row,
+        )
+
+        self._require_city(city_id)
+        match = next((s for s in self._stops[city_id] if s["stop_id"] == stop_id), None)
+        if match is None:
+            raise KeyError(f"Stop {stop_id} not found in {city_id}")
+        directions = [
+            {
+                "route_id": "24",
+                "route_short_name": "24",
+                "route_long_name": "ХАСАНСКАЯ УЛ. — ВАСИЛЬЕВСКИЙ ОСТРОВ",
+                "transport_mode": "bus",
+                "operator_name": "СПб ГУП «Пассажиравтотранс»",
+                "route_color": "#2563EB",
+                "is_circular": False,
+                "direction_id": 0,
+                "origin_stop_name": "Хасанская ул.",
+                "destination_stop_name": "Васильевский остров",
+                "stop_order": 14,
+                "stop_pos": 0.52,
+                "arrivals_cnt": 120,
+                "valid_headways_cnt": 115,
+                "actual_vehicles_per_hour_peak": 7.5,
+                "scheduled_vehicles_per_hour_peak": 8.0,
+                "actual_vehicles_per_hour_day": 6.8,
+                "scheduled_vehicles_per_hour_day": 7.5,
+                "actual_vehicles_per_hour_avg": 6.2,
+                "scheduled_vehicles_per_hour_avg": 7.0,
+                "avg_actual_headway_min": 8.4,
+                "avg_scheduled_headway_min": 8.0,
+                "ewt_min": 0.9,
+                "headway_adherence_pct": 81.5,
+                "bunching_rate_pct": 4.2,
+                "gap_rate_pct": 5.1,
+            }
+        ]
+        corridors, mode_breakdown = aggregate_stop_corridors_and_modes(directions)
+        hourly_profile, obs_days = build_24h_stop_hourly_profile(
+            [{"local_hour": 8, "avg_arrivals_cnt": 14.5, "total_arrivals_cnt": 58, "observed_days_cnt": 4, "stop_observed_days_cnt": 4}],
+            [{"local_hour": 8, "awt_min": 3.2, "swt_min": 2.5, "ewt_min": 0.7, "bunching_rate_pct": 4.0}],
+        )
+        summary = format_stop_summary_row({**match, "total_arrivals_cnt": 120, "observed_days_cnt": obs_days}, city_id)
+        return {
+            "city_id": city_id,
+            "data_source": self.data_source_meta,
+            "summary": summary,
+            "directions": directions,
+            "corridors": corridors,
+            "mode_breakdown": mode_breakdown,
+            "hourly_profile": hourly_profile,
+            "nearby_platforms": [],
         }
 
     def list_operators(self, city_id: str, sla_target_pct: float = 85.0, mode: str | None = None) -> dict[str, Any]:
@@ -625,6 +726,66 @@ class TestTransitMetricsMath:
         assert parse_wkt_to_latlon(None) == []
         assert _normalize_value(Decimal("74.1")) == pytest.approx(74.1)
         assert isinstance(_normalize_value(Decimal("74.1")), float)
+
+    def test_stop_helpers_edge_cases(self):
+        from src.api.helpers import (
+            aggregate_stop_corridors_and_modes,
+            build_24h_stop_hourly_profile,
+            headway_to_veh_per_hour,
+            natural_route_key,
+            sql_page,
+        )
+
+        # Natural sort puts 3, 3А before 10, 24, 191, and non-numeric names after numeric
+        raw = ["191", "24", "3А", "3", "10", "К-1"]
+        assert sorted(raw, key=natural_route_key) == ["3", "3А", "10", "24", "191", "К-1"]
+        assert sql_page(100, 0) == "LIMIT 100"
+        assert sql_page(100, 200) == "OFFSET 200 LIMIT 100"
+
+        # Adaptive rate floor prevents single-pair noise blowup (< 2 -> 0.0, < 5 -> max 20/h, >= 5 -> max 30/h)
+        assert headway_to_veh_per_hour(120.0, 1, is_actual=True) == 0.0
+        assert headway_to_veh_per_hour(120.0, 3, is_actual=True) == pytest.approx(20.0)
+        assert headway_to_veh_per_hour(120.0, 8, is_actual=True) == pytest.approx(30.0)
+        assert headway_to_veh_per_hour(None, 10, is_actual=False) == 0.0
+
+        # Corridors & modes with circular, named destination, and fallback unnamed direction
+        corridors, modes = aggregate_stop_corridors_and_modes(
+            [
+                {
+                    "route_id": "1",
+                    "route_short_name": "71",
+                    "transport_mode": "bus",
+                    "is_circular": True,
+                    "direction_id": 0,
+                    "destination_stop_name": "Двинская ул.",
+                    "actual_vehicles_per_hour_peak": 5.0,
+                    "scheduled_vehicles_per_hour_peak": 6.0,
+                    "actual_vehicles_per_hour_avg": 4.0,
+                },
+                {
+                    "route_id": "2",
+                    "route_short_name": "10",
+                    "transport_mode": "trolley",
+                    "is_circular": False,
+                    "direction_id": 1,
+                    "destination_stop_name": None,
+                    "actual_vehicles_per_hour_peak": 0.0,
+                    "scheduled_vehicles_per_hour_peak": 4.0,
+                    "actual_vehicles_per_hour_avg": 0.0,
+                },
+            ]
+        )
+        assert len(corridors) == 2
+        assert corridors[0]["destination_label"] == "↻ Двинская ул. (кольцо)"
+        assert corridors[0]["combined_headway_min"] == pytest.approx(12.0)
+        assert corridors[1]["destination_label"] == "Обратно"
+        assert corridors[1]["combined_headway_min"] == pytest.approx(15.0)
+        assert len(modes) == 2
+
+        profile, obs_days = build_24h_stop_hourly_profile([], [])
+        assert len(profile) == 24
+        assert obs_days == 0
+        assert all(p["avg_arrivals_cnt"] == 0.0 for p in profile)
 
 
 class TestFastAPIEndpoints:
@@ -847,3 +1008,276 @@ class TestTrinoRepositorySQLAndCache:
         assert "iceberg.dwh_custom.route_tracks" in track_queries[0]
         assert ".silver.route_tracks" not in track_queries[0]
         assert len(detail["track_coords"]) == 2
+
+    def test_get_route_detail_falls_back_to_route_catalog_when_unobserved(self, monkeypatch: pytest.MonkeyPatch):
+        repo = TrinoAnalyticsRepository(host="localhost", port=8081, user="transit")
+
+        def fake_query(sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
+            if "mart_route_reliability" in sql:
+                return []
+            if "route_catalog" in sql:
+                return [
+                    {
+                        "city_id": "spb",
+                        "route_id": "999",
+                        "direction_id": 0,
+                        "route_short_name": "999",
+                        "route_long_name": "ТЕСТОВЫЙ МАРШРУТ",
+                        "transport_mode": "bus",
+                        "operator_name": "Тест-Авто",
+                        "is_circular": True,
+                        "is_night": False,
+                        "track_length_km": 9.5,
+                        "stops_cnt": 15,
+                        "origin_stop_name": "Конечная А",
+                        "destination_stop_name": "Конечная А",
+                    }
+                ]
+            if "route_tracks" in sql:
+                return [{"wkt": "LINESTRING (30.30 59.93, 30.32 59.94)"}]
+            return []
+
+        monkeypatch.setattr(repo, "_query", fake_query)
+        detail = repo.get_route_detail("spb", "999")
+        assert detail["summary"]["reliability_grade"] == "—"
+        assert detail["summary"]["valid_headways_cnt"] == 0
+        assert detail["summary"]["is_circular"] is True
+        assert len(detail["track_coords"]) == 2
+        assert sum(b["count"] for b in detail["headway_distribution"]) == 0
+
+    def test_stops_endpoints_and_trino_queries(self, client: TestClient, monkeypatch: pytest.MonkeyPatch):
+        rs = client.get("/api/v1/stops", params={"city_id": "spb", "search": "Невский"})
+        assert rs.status_code == 200
+        stops_body = rs.json()
+        assert stops_body["total"] == 1
+        assert stops_body["items"][0]["routes"] == ["3", "7", "22", "24", "27", "191"]
+
+        sd = client.get("/api/v1/stops/s1", params={"city_id": "spb"})
+        assert sd.status_code == 200
+        detail = sd.json()
+        assert detail["summary"]["stop_id"] == "s1"
+        assert len(detail["hourly_profile"]) == 24
+        assert detail["corridors"][0]["destination_label"] == "→ Васильевский остров"
+        assert detail["corridors"][0]["combined_headway_min"] == pytest.approx(8.0)
+        assert client.get("/api/v1/stops/unknown_stop", params={"city_id": "spb"}).status_code == 404
+
+        repo = TrinoAnalyticsRepository(host="localhost", port=8081, user="transit")
+        executed_sql: list[str] = []
+
+        def fake_query(sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
+            executed_sql.append(sql)
+            if "COUNT_IF(CONTAINS(modes_csv, ','))" in sql:
+                return [{"total_cnt": 100, "active_cnt": 80, "multimodal_cnt": 25, "avg_peak_veh_per_hour": 14.2}]
+            if "FROM stops_enriched" in sql:
+                return [
+                    {
+                        "stop_id": "s10",
+                        "stop_code": "1010",
+                        "stop_name": "Гостиный двор",
+                        "stop_lat": 59.9341,
+                        "stop_lon": 30.3335,
+                        "routes_cnt": 3,
+                        "directions_cnt": 4,
+                        "modes_csv": "bus,trolley",
+                        "routes_csv": "191,3,24",
+                        "valid_headways_cnt": 90,
+                        "actual_departures_per_hour_peak": 18.0,
+                        "scheduled_departures_per_hour_peak": 20.0,
+                    }
+                ]
+            if "LIMIT 1" in sql and "gtfs_static.stops" in sql:
+                return [
+                    {
+                        "city_id": "spb",
+                        "stop_id": "s10",
+                        "stop_code": "1010",
+                        "stop_name": "Гостиный двор",
+                        "stop_lat": 59.9341,
+                        "stop_lon": 30.3335,
+                    }
+                ]
+            if "plan_overlaps" in sql:
+                return [
+                    {
+                        "route_id": "24",
+                        "direction_id": 0,
+                        "route_short_name": "24",
+                        "route_long_name": "Маршрут 24",
+                        "transport_mode": "bus",
+                        "operator_name": "ПАТ",
+                        "destination_stop_name": "Василеостровская",
+                        "stop_order": 10,
+                        "stop_pos": 0.45,
+                        "arrivals_cnt": 30,
+                        "valid_headways_cnt": 28,
+                        "all_act_hw_sec": 600.0,
+                        "eff_all_sched_hw_sec": 600.0,
+                        "eff_peak_act_hw_sec": 450.0,
+                        "eff_peak_sched_hw_sec": 450.0,
+                        "eff_day_act_hw_sec": 500.0,
+                        "eff_day_sched_hw_sec": 500.0,
+                    }
+                ]
+            if "city_hour_days" in sql:
+                return [
+                    {
+                        "local_hour": 8,
+                        "total_arrivals_cnt": 16,
+                        "observed_days_cnt": 2,
+                        "avg_arrivals_cnt": 8.0,
+                        "stop_observed_days_cnt": 2,
+                    }
+                ]
+            if "gs.stop_id <> ?" in sql:
+                return [
+                    {
+                        "stop_id": "s11",
+                        "stop_code": "1011",
+                        "stop_name": "Гостиный двор",
+                        "stop_lat": 59.9343,
+                        "stop_lon": 30.3338,
+                        "modes_csv": "bus",
+                        "routes_csv": "24,3",
+                        "actual_departures_per_hour_peak": 16.0,
+                    }
+                ]
+            return []
+
+        monkeypatch.setattr(repo, "_query", fake_query)
+        page = repo.list_stops("spb", include_unobserved=True, limit=50, offset=100)
+        assert page["total"] == 100
+        assert page["items"][0]["routes"] == ["3", "24", "191"]
+        assert any("OFFSET 100 LIMIT 50" in q for q in executed_sql)
+
+        s_detail = repo.get_stop_detail("spb", "s10")
+        assert len(s_detail["hourly_profile"]) == 24
+        assert s_detail["directions"][0]["actual_vehicles_per_hour_peak"] == pytest.approx(8.0)
+        assert s_detail["corridors"][0]["combined_headway_min"] == pytest.approx(7.5)
+        assert len(s_detail["nearby_platforms"]) == 1
+        assert s_detail["nearby_platforms"][0]["is_same_name"] is True
+
+    def test_encoded_bidirectional_supply_and_operator_null_regularity(self, monkeypatch: pytest.MonkeyPatch):
+        # Single platform serving both directions of route 24 must equal two opposite platforms
+        one_platform = [
+            {
+                "stop_id": "p_both",
+                "stop_name": "Single Platform",
+                "stop_lat": 59.9343,
+                "stop_lon": 30.3351,
+                "routes_cnt": 1,
+                "modes_csv": "bus",
+                "routes_csv": "24",
+                "route_supply_encoded": "bus|24|24|0|6.0|6.0;bus|24|24|1|5.5|6.0",
+                "actual_departures_per_hour_peak": 11.5,
+                "scheduled_departures_per_hour_peak": 12.0,
+                "actual_departures_per_hour_day": 10.0,
+            }
+        ]
+        two_platforms = [
+            {
+                "stop_id": "p0",
+                "stop_name": "Platform Dir 0",
+                "stop_lat": 59.9343,
+                "stop_lon": 30.3351,
+                "routes_cnt": 1,
+                "modes_csv": "bus",
+                "routes_csv": "24",
+                "route_supply_encoded": "bus|24|24|0|6.0|6.0",
+                "actual_departures_per_hour_peak": 6.0,
+                "scheduled_departures_per_hour_peak": 6.0,
+                "actual_departures_per_hour_day": 5.0,
+            },
+            {
+                "stop_id": "p1",
+                "stop_name": "Platform Dir 1",
+                "stop_lat": 59.9343,
+                "stop_lon": 30.3351,
+                "routes_cnt": 1,
+                "modes_csv": "bus",
+                "routes_csv": "24",
+                "route_supply_encoded": "bus|24|24|1|5.5|6.0",
+                "actual_departures_per_hour_peak": 5.5,
+                "scheduled_departures_per_hour_peak": 6.0,
+                "actual_departures_per_hour_day": 5.0,
+            },
+        ]
+        s_one = compute_location_score(59.9343, 30.3351, 500, one_platform)
+        s_two = compute_location_score(59.9343, 30.3351, 500, two_platforms)
+        assert s_one["unique_routes_cnt"] == 1
+        assert s_one["effective_actual_veh_per_hour"] == pytest.approx(6.0)
+        assert s_two["effective_actual_veh_per_hour"] == pytest.approx(6.0)
+
+        # Operator with NULL regularity_pct falls back cleanly to no_anomaly_rate_pct instead of 0.0 / -85pp
+        repo = TrinoAnalyticsRepository(host="localhost", port=8081, user="transit")
+        monkeypatch.setattr(
+            repo,
+            "_query",
+            lambda sql, params=None: [
+                {
+                    "city_id": "spb",
+                    "operator_name": "Unmatched Carrier",
+                    "transport_mode": "bus",
+                    "routes_cnt": 2,
+                    "completed_trips_cnt": 40,
+                    "active_vehicles_cnt": 6,
+                    "valid_headways_cnt": 100,
+                    "regularity_pct": None,
+                    "no_anomaly_rate_pct": 88.0,
+                    "bunching_rate_pct": 6.0,
+                    "gap_rate_pct": 6.0,
+                }
+            ]
+            if "mart_operator_sla" in sql
+            else [],
+        )
+        ops = repo.list_operators("spb", sla_target_pct=85.0)
+        assert ops["items"][0]["regularity_pct"] == pytest.approx(88.0)
+        assert ops["items"][0]["penalty_risk_tier"] == "low"
+
+    def test_all_repository_queries_have_balanced_parens_and_exact_param_counts(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        import re
+
+        repo = TrinoAnalyticsRepository(host="localhost", port=8081, user="transit")
+        checked_queries = 0
+
+        def validating_query(sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
+            nonlocal checked_queries
+            checked_queries += 1
+            stripped = re.sub(r"'[^']*'", "''", "\n".join(line.split("--")[0] for line in sql.splitlines()))
+            assert stripped.count("(") == stripped.count(")"), f"Unbalanced SQL parens in:\n{sql}"
+            assert stripped.count("?") == len(params or []), (
+                f"Placeholder mismatch ({stripped.count('?')} != {len(params or [])}) in:\n{sql}"
+            )
+            if "LIMIT 1" in sql and "gtfs_static.stops" in sql:
+                return [{"city_id": "spb", "stop_id": "s1", "stop_name": "Невский", "stop_lat": 59.93, "stop_lon": 30.33}]
+            if "route_catalog" in sql and "ORDER BY direction_id ASC" in sql:
+                return [
+                    {
+                        "city_id": "spb",
+                        "route_id": "24",
+                        "direction_id": 0,
+                        "route_short_name": "24",
+                        "route_long_name": "Маршрут 24",
+                        "transport_mode": "bus",
+                        "operator_name": "ПАТ",
+                    }
+                ]
+            return []
+
+        monkeypatch.setattr(repo, "_query", validating_query)
+        repo.list_cities()
+        repo.get_overview("spb")
+        repo.get_overview("spb", mode="bus", day_type="weekday")
+        repo.list_routes("spb", mode="bus", grade="A", operator="ПАТ", search="24", direction_id=0, offset=20)
+        repo.list_routes("spb", include_unobserved=True, sort_by="route_short_name", sort_dir="asc")
+        repo.get_route_detail("spb", "24")
+        repo.list_stops("spb", mode="bus", search="Невский", offset=50)
+        repo.list_stops("spb", include_unobserved=True, mode="tram", search="10")
+        repo.get_stop_detail("spb", "s1")
+        repo.list_bottlenecks("spb", mode="bus", bottleneck_class="chronic_bottleneck", search="Невский")
+        repo.get_location_score("spb", 59.9343, 30.3351, 500)
+        repo.list_operators("spb", sla_target_pct=85.0, mode="bus")
+        repo.get_pipeline_health()
+        assert checked_queries >= 25

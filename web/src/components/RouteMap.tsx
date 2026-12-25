@@ -1,14 +1,7 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import type { BottleneckSegment, RouteStopProfilePoint } from "../types/api";
-import { speedToColor } from "../lib/format";
-
-const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-const TILE_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
-
-function esc(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
+import { escapeHtml, fmtSigned, speedToColor, TILE_ATTR, TILE_URL } from "../lib/format";
 
 interface RouteMapProps {
   trackCoords: [number, number][];
@@ -28,6 +21,8 @@ export function RouteMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
+  const onSelectStopRef = useRef(onSelectStop);
+  onSelectStopRef.current = onSelectStop;
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -48,6 +43,19 @@ export function RouteMap({
     };
   }, []);
 
+  // Fit bounds ONLY when route geometry/stops change — never reset zoom on stop highlight!
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const pts: [number, number][] =
+      trackCoords.length >= 2
+        ? trackCoords
+        : stops.map((s) => [s.stop_lat, s.stop_lon]);
+    if (pts.length >= 2) {
+      map.fitBounds(L.latLngBounds(pts), { padding: [26, 26], maxZoom: 14 });
+    }
+  }, [trackCoords, stops]);
+
   useEffect(() => {
     const map = mapRef.current;
     const layer = layerRef.current;
@@ -55,7 +63,6 @@ export function RouteMap({
 
     layer.clearLayers();
 
-    // 1. Base route track line (subtle slate backdrop)
     if (trackCoords.length >= 2) {
       L.polyline(trackCoords, {
         color: "#94A3B8",
@@ -64,7 +71,6 @@ export function RouteMap({
       }).addTo(layer);
     }
 
-    // 2. Color-coded speed segments between adjacent stops
     for (const seg of segments) {
       const color = speedToColor(seg.median_speed_kmh);
       const line = L.polyline(
@@ -81,7 +87,7 @@ export function RouteMap({
       );
       line.bindTooltip(
         `<div style="min-width:170px">
-          <div style="font-weight:600;margin-bottom:2px">${esc(seg.from_stop_name)} → ${esc(seg.to_stop_name)}</div>
+          <div style="font-weight:600;margin-bottom:2px">${escapeHtml(seg.from_stop_name)} → ${escapeHtml(seg.to_stop_name)}</div>
           <div style="color:#475569">Медиана: <b>${seg.median_speed_kmh.toFixed(1)} км/ч</b> · Пик: ${seg.peak_median_speed_kmh?.toFixed(1) ?? "—"} км/ч</div>
           <div style="color:#64748B">TTI ${seg.travel_time_index.toFixed(2)}× · BTI ${seg.buffer_time_index.toFixed(2)} · ${seg.dist_m} м</div>
         </div>`,
@@ -90,40 +96,28 @@ export function RouteMap({
       line.addTo(layer);
     }
 
-    // 3. Stops along 1D linearization axis
     for (let i = 0; i < stops.length; i++) {
       const s = stops[i];
       const isTerminal = i === 0 || i === stops.length - 1;
       const isHighlighted = s.stop_id === highlightedStopId;
       const marker = L.circleMarker([s.stop_lat, s.stop_lon], {
-        radius: isHighlighted ? 7 : isTerminal ? 6 : 4,
+        radius: isHighlighted ? 7.5 : isTerminal ? 6 : 4,
         fillColor: isHighlighted ? "#1D4ED8" : isTerminal ? "#0F172A" : "#FFFFFF",
         color: isHighlighted ? "#FFFFFF" : "#0F172A",
         weight: isHighlighted ? 2.5 : 1.5,
         fillOpacity: 1,
       });
       marker.bindTooltip(
-        `<div style="min-width:160px">
-          <div style="font-weight:600">#${s.stop_order} · ${esc(s.stop_name)}</div>
-          <div style="color:#475569">1D-позиция: ${(s.stop_pos * 100).toFixed(0)}% · EWT: ${s.ewt_min !== null ? `+${s.ewt_min.toFixed(2)} мин` : "—"}</div>
+        `<div style="min-width:165px">
+          <div style="font-weight:600">#${s.stop_order} · ${escapeHtml(s.stop_name)}</div>
+          <div style="color:#475569">1D-позиция: ${(s.stop_pos * 100).toFixed(0)}% · EWT: ${fmtSigned(s.ewt_min, 2, " мин")}</div>
           <div style="color:#64748B">Пачки: ${s.bunching_rate_pct?.toFixed(1) ?? "—"}% · Интервал: ${s.avg_actual_headway_min?.toFixed(1) ?? "—"} мин</div>
         </div>`,
       );
-      if (onSelectStop) {
-        marker.on("click", () => onSelectStop(s.stop_id));
-      }
+      marker.on("click", () => onSelectStopRef.current?.(s.stop_id));
       marker.addTo(layer);
     }
-
-    // Fit map cleanly to the route track
-    const pts: [number, number][] =
-      trackCoords.length >= 2
-        ? trackCoords
-        : stops.map((s) => [s.stop_lat, s.stop_lon]);
-    if (pts.length >= 2) {
-      map.fitBounds(L.latLngBounds(pts), { padding: [26, 26], maxZoom: 14 });
-    }
-  }, [trackCoords, stops, segments, highlightedStopId, onSelectStop]);
+  }, [trackCoords, stops, segments, highlightedStopId]);
 
   return (
     <div className="isolate relative z-0 h-[330px] w-full overflow-hidden rounded-[22px] border border-[#0D1626]/8">

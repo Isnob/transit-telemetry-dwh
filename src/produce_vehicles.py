@@ -1,14 +1,14 @@
 import json
-import ssl
 import time
 from collections import Counter
 from contextlib import ExitStack
 
 import httpx
 from confluent_kafka import KafkaException, Producer
+from google.protobuf.message import DecodeError as ProtobufDecodeError
 from google.transit import gtfs_realtime_pb2
 
-from src.config import env, load_cities
+from src.config import build_ssl_verify, env, load_cities
 
 POLL_INTERVAL_SEC = 20
 MAX_SPEED_MS = 45.0
@@ -36,13 +36,6 @@ def validate_ping(payload: dict, now_ts: int, bbox: dict) -> str | None:
         return "invalid_timestamp"
 
     return None
-
-
-def build_ssl_verify(city: dict) -> ssl.SSLContext | bool:
-    """Возвращает SSL-контекст с кастомным CA для города или стандартную проверку."""
-    if city["ca_file"] is not None:
-        return ssl.create_default_context(cafile=str(city["ca_file"]))
-    return True
 
 
 def parse_vehicle_entity(
@@ -105,6 +98,8 @@ def poll_city(
             producer.produce(topic_dlq, key=key, value=json.dumps(dlq_event))
             dlq_cnt += 1
             dlq_reasons[error] += 1
+        if (valid_cnt + dlq_cnt) % 500 == 0:
+            producer.poll(0)
 
     producer.flush(timeout=10)
     return valid_cnt, dlq_cnt, dlq_reasons
@@ -142,7 +137,7 @@ def main() -> None:
                         if dlq_cnt > 0:
                             summary += f" (reasons: {dict(dlq_reasons)})"
                         print(summary)
-                    except (httpx.HTTPError, KafkaException) as exc:
+                    except (httpx.HTTPError, KafkaException, ProtobufDecodeError) as exc:
                         print(f"[{city['city_id']}] Error polling/publishing vehicles: {exc}")
 
                 time.sleep(POLL_INTERVAL_SEC)

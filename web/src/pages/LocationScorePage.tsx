@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Code2, Copy, Footprints, MapPin } from "lucide-react";
+import { ArrowRight, Check, Code2, Copy, Footprints, MapPin } from "lucide-react";
 import { api } from "../lib/api";
 import { fmtSigned } from "../lib/format";
 import type { CityInfo, DataSourceMeta, LocationScoreResponse } from "../types/api";
@@ -14,6 +14,7 @@ interface LocationScorePageProps {
   urlLon: number | null;
   urlRadiusM: number | null;
   onChangeLocation: (lat: number, lon: number, radiusM: number, replace?: boolean) => void;
+  onOpenStop: (stopId: string) => void;
   onDataSource: (meta: DataSourceMeta) => void;
 }
 
@@ -56,6 +57,7 @@ export function LocationScorePage({
   urlLon,
   urlRadiusM,
   onChangeLocation,
+  onOpenStop,
   onDataSource,
 }: LocationScorePageProps) {
   const defaultPoint = city.landmarks[0] ?? { name: city.display_name, lat: city.center.lat, lon: city.center.lon };
@@ -359,8 +361,17 @@ export function LocationScorePage({
               </thead>
               <tbody className="divide-y divide-[#0D1626]/6">
                 {data.stops.map((s) => (
-                  <tr key={s.stop_id} className="hover:bg-[#EDF2FA]/75">
-                    <td className="py-2.5 pr-3 pl-5 font-medium text-[#0D1626]">{s.stop_name}</td>
+                  <tr
+                    key={s.stop_id}
+                    onClick={() => onOpenStop(s.stop_id)}
+                    className="group cursor-pointer transition-colors hover:bg-[#EDF2FA]/75"
+                  >
+                    <td className="py-2.5 pr-3 pl-5 font-medium text-[#0D1626] group-hover:text-[var(--hue-accent)]">
+                      <span className="inline-flex items-center gap-1">
+                        <span>{s.stop_name}</span>
+                        <ArrowRight className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-100" />
+                      </span>
+                    </td>
                     <td className="px-3 py-2.5">
                       <div className="flex flex-wrap gap-1">
                         {s.modes.map((m) => (

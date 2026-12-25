@@ -38,7 +38,7 @@ const PIPELINE_STAGES = [
   { step: "03", name: "Iceberg Bronze/Silver", tech: "MinIO S3 + PySpark", desc: "availableNow стримы + MERGE dt pruning" },
   { step: "04", name: "1D-Линеаризация", tech: "Shapely + Arrow", desc: "Рейсы (вкл. кольца) и интерполяция" },
   { step: "05", name: "Gold DWH Marts", tech: "Trino 468 + dbt-trino", desc: "9 аналитических витрин + SCD2 + 97 тестов" },
-  { step: "06", name: "Serving & BI", tech: "FastAPI + React", desc: "REST API /location-score и аналитика" },
+  { step: "06", name: "Serving & BI", tech: "FastAPI + React", desc: "REST API /stops, /location-score и BI" },
 ];
 
 function shortOperatorLabel(name: string, modeShort: string, needsModeTag: boolean): string {
@@ -172,7 +172,7 @@ export function CarriersHealthPage({
 
             <div style={{ height: `${chartHeight}px` }} className="w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData} layout="vertical" margin={{ top: 6, right: 48, left: 10, bottom: 0 }}>
+                <BarChart data={chartData} layout="vertical" margin={{ top: 6, right: 62, left: 10, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" horizontal={false} />
                   <XAxis type="number" domain={[0, 100]} unit="%" tick={{ fontSize: 11, fill: "#64748B" }} axisLine={false} tickLine={false} />
                   <YAxis
@@ -196,9 +196,9 @@ export function CarriersHealthPage({
                     ))}
                     <LabelList
                       dataKey="regLabel"
-                      position="insideLeft"
-                      offset={10}
-                      style={{ fontSize: "11px", fontWeight: 600, fill: "#FFFFFF", fontFamily: "JetBrains Mono, monospace" }}
+                      position="right"
+                      offset={6}
+                      style={{ fontSize: "11px", fontWeight: 700, fill: "#0D1626", fontFamily: "JetBrains Mono, monospace" }}
                     />
                   </Bar>
                 </BarChart>

@@ -9,6 +9,7 @@ SELECT
     local_hour,
     time_band,
     COUNT(*) AS valid_headways_cnt,
+    COUNT_IF(scheduled_headway_sec IS NOT NULL) AS matched_headways_cnt,
     COUNT(DISTINCT vehicle_id) AS active_vehicles_cnt,
     ROUND(AVG(CAST(actual_headway_sec AS DOUBLE)) / 60.0, 1) AS avg_actual_headway_min,
     ROUND(AVG(CAST(scheduled_headway_sec AS DOUBLE)) / 60.0, 1) AS avg_scheduled_headway_min,

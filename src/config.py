@@ -1,4 +1,5 @@
 import os
+import ssl
 from pathlib import Path
 
 import yaml
@@ -38,3 +39,10 @@ def load_cities(path: Path = CITIES_CONFIG_FILE) -> dict[str, dict]:
             "ca_file": (BASE_DIR / ca_rel) if ca_rel else None,
         }
     return cities
+
+
+def build_ssl_verify(city: dict) -> ssl.SSLContext | bool:
+    """Возвращает SSL-контекст с кастомным CA для города или стандартную проверку."""
+    if city["ca_file"] is not None:
+        return ssl.create_default_context(cafile=str(city["ca_file"]))
+    return True

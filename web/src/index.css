@@ -50,6 +50,15 @@
   --hue-glow: rgba(92, 124, 250, 0.18);
 }
 
+[data-hue="teal"] {
+  --hue-accent: #0c8599;
+  --hue-accent-2: #0b875b;
+  --hue-container: #c5f6fa;
+  --hue-on-container: #06353d;
+  --hue-tint: rgba(12, 133, 153, 0.07);
+  --hue-glow: rgba(15, 168, 192, 0.18);
+}
+
 [data-hue="coral"] {
   --hue-accent: #d9480f;
   --hue-accent-2: #f76707;

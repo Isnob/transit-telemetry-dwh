@@ -33,6 +33,7 @@ interface BottlenecksPageProps {
   onSelectSegment: (seg: BottleneckSegment | null) => void;
   onDataSource: (meta: DataSourceMeta) => void;
   onOpenRoute: (routeId: string, directionId: number) => void;
+  onOpenStop: (stopId: string) => void;
 }
 
 function matchesSegmentKey(b: BottleneckSegment, key: SegmentKey): boolean {
@@ -56,6 +57,7 @@ export function BottlenecksPage({
   onSelectSegment,
   onDataSource,
   onOpenRoute,
+  onOpenStop,
 }: BottlenecksPageProps) {
   const [items, setItems] = useState<BottleneckSegment[]>([]);
   const [summaryStats, setSummaryStats] = useState<Record<string, number>>({});
@@ -283,7 +285,23 @@ export function BottlenecksPage({
                   <BottleneckClassBadge cls={selected.bottleneck_class} />
                 </div>
                 <h3 className="mt-3 text-[15px] font-bold tracking-tight text-[#0D1626]">
-                  {selected.from_stop_name} → {selected.to_stop_name}
+                  <button
+                    type="button"
+                    onClick={() => onOpenStop(selected.from_stop_id)}
+                    className="text-left underline decoration-[#0D1626]/20 underline-offset-2 transition-colors hover:text-[var(--hue-accent)]"
+                    title="Открыть статистику начальной остановки перегона"
+                  >
+                    {selected.from_stop_name}
+                  </button>
+                  {" → "}
+                  <button
+                    type="button"
+                    onClick={() => onOpenStop(selected.to_stop_id)}
+                    className="text-left underline decoration-[#0D1626]/20 underline-offset-2 transition-colors hover:text-[var(--hue-accent)]"
+                    title="Открыть статистику конечной остановки перегона"
+                  >
+                    {selected.to_stop_name}
+                  </button>
                 </h3>
                 <p className="mt-1 text-xs text-[#4A5872]">
                   {selected.operator_name} · {selected.dist_m} м · {fmtInt(selected.trips_cnt)} проездов

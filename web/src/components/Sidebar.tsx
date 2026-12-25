@@ -6,6 +6,7 @@ import {
   MapPin,
   Route,
   ShieldCheck,
+  Signpost,
   Sparkles,
   X,
 } from "lucide-react";
@@ -31,7 +32,8 @@ interface SidebarProps {
 
 const NAV_ITEMS: { id: NavSection; label: string; desc: string; icon: typeof Activity }[] = [
   { id: "overview", label: "Обзор сети", desc: "Ожидание, интервалы и тренды", icon: Activity },
-  { id: "routes", label: "Маршруты", desc: "Рейтинг, карты и разбор рейсов", icon: Route },
+  { id: "routes", label: "Маршруты", desc: "Все маршруты, трассы и разбор", icon: Route },
+  { id: "stops", label: "Остановки", desc: "Прибытия в час и направления", icon: Signpost },
   { id: "bottlenecks", label: "Узкие перегоны", desc: "Карта пробок и скоростей", icon: Gauge },
   { id: "location", label: "Оценка локации", desc: "Доступность точки на карте", icon: MapPin },
   { id: "carriers", label: "Перевозчики и DWH", desc: "Контракты (SLA) и данные", icon: ShieldCheck },
@@ -64,7 +66,7 @@ export function Sidebar({
       {/* Brand — Matte Lakehouse Strata Logo */}
       <div className="flex items-center justify-between px-2 pb-4">
         <a
-          href={buildUrl({ ...routeState, section: "overview", routeId: null, directionId: null })}
+          href={buildUrl({ ...routeState, section: "overview", routeId: null, directionId: null, stopId: null, search: "" })}
           onClick={(e) => {
             if (!isPlainLeftClick(e)) return;
             e.preventDefault();
@@ -109,8 +111,10 @@ export function Sidebar({
               cityId: c.city_id,
               routeId: null,
               directionId: null,
+              stopId: null,
               operator: null,
               segmentKey: null,
+              search: "",
               lat: null,
               lon: null,
               mode: routeState.mode && c.modes.includes(routeState.mode) ? routeState.mode : null,
@@ -165,6 +169,8 @@ export function Sidebar({
             section: item.id,
             routeId: null,
             directionId: null,
+            stopId: null,
+            search: item.id === activeSection ? routeState.search : "",
             carriersTab: item.id === "carriers" ? routeState.carriersTab : "sla",
           });
           return (

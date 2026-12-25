@@ -122,7 +122,7 @@ models:
         tests: [not_null]
 
   - name: mart_stop_accessibility
-    description: "Фактическая и плановая интенсивность подвоза по остановкам для пространственной оценки /location-score"
+    description: "Фактическая и плановая интенсивность подвоза по остановкам и направлениям для /stops и /location-score"
     columns:
       - name: city_id
         tests: [not_null]
@@ -132,7 +132,13 @@ models:
         tests: [not_null]
       - name: stop_lon
         tests: [not_null]
+      - name: routes_cnt
+        tests: [not_null]
+      - name: directions_cnt
+        tests: [not_null]
       - name: actual_departures_per_hour_peak
+        tests: [not_null]
+      - name: actual_departures_per_hour_avg
         tests: [not_null]
 
   - name: mart_operator_sla

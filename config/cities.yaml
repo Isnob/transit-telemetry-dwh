@@ -13,10 +13,10 @@ spb:
     lon: 30.3351
     zoom: 12
   bbox:
-    lat_min: 59.4
-    lat_max: 60.5
-    lon_min: 29.0
-    lon_max: 31.5
+    lat_min: 59.3
+    lat_max: 61.1
+    lon_min: 28.2
+    lon_max: 33.6
   landmarks:
     - name: Невский пр. / Гостиный двор
       lat: 59.9341
@@ -48,7 +48,7 @@ tampere:
     lat_min: 61.1
     lat_max: 61.9
     lon_min: 23.1
-    lon_max: 24.4
+    lon_max: 25.3
   landmarks:
     - name: Keskustori (City Center)
       lat: 61.4981

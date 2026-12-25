@@ -41,6 +41,30 @@ class TestLakehouseGeometry:
         assert is_closed_loop(linear) is False
         assert is_closed_loop(loop) is True
 
+    def test_project_stops_along_track_monotonic_on_spur_and_outliers(self):
+        pytest.importorskip("shapely")
+        from src.utils import build_track_line, project_stops_along_track
+
+        # Out-and-back spur along the same avenue: (30.30 -> 30.34 -> 30.30)
+        spur_line = build_track_line([(30.30, 59.93), (30.34, 59.93), (30.30, 59.9302)])
+        ordered_stops = [
+            ("s1_out", 30.305, 59.93),
+            ("s2_turn", 30.339, 59.93),
+            # Extended-corridor stop (~220 m north of return leg, closer to outbound if unconstrained)
+            ("s3_wide_station", 30.320, 59.9320),
+            # Corrupt GTFS outlier 5 km away — must not drag cursor to 1.0 or break monotonicity
+            ("s4_corrupt_gtfs", 30.450, 59.9800),
+            ("s5_back", 30.305, 59.9302),
+        ]
+        projected = project_stops_along_track(spur_line, ordered_stops)
+        positions = [pos for _, pos in projected]
+        assert len(positions) == 5
+        assert all(0.0 <= p <= 1.0 for p in positions)
+        assert positions == sorted(positions)
+        assert positions[1] == pytest.approx(0.5, abs=0.03)
+        assert positions[2] > 0.5
+        assert positions[4] > 0.9
+
 
 class TestDeterministicTripId:
     def test_trip_id_is_positive_and_deterministic(self):

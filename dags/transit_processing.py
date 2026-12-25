@@ -34,7 +34,7 @@ def transit_processing_dag() -> None:
 
     @task
     def build_dbt_marts() -> None:
-        run_dbt("build", "--select", "route_catalog", "marts", "assert_feed_freshness")
+        run_dbt("build", "--select", "staging", "marts", "assert_feed_freshness")
 
     detect_trips() >> detect_arrivals() >> build_dbt_marts()
 

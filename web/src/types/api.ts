@@ -107,6 +107,8 @@ export interface RouteSummary {
   route_color: string | null;
   track_length_km: number | null;
   stops_cnt: number;
+  origin_stop_name?: string | null;
+  destination_stop_name?: string | null;
   completed_trips_cnt: number;
   active_vehicles_cnt: number;
   valid_headways_cnt: number;
@@ -343,4 +345,133 @@ export interface PipelineHealthRow {
 export interface PipelineHealthResponse {
   data_source: DataSourceMeta;
   cities: PipelineHealthRow[];
+}
+
+export interface StopSummary {
+  city_id: string;
+  stop_id: string;
+  stop_code: string | null;
+  stop_name: string;
+  stop_lat: number;
+  stop_lon: number;
+  wheelchair_boarding: number | null;
+  routes_cnt: number;
+  directions_cnt: number;
+  modes: TransportMode[];
+  routes: string[];
+  valid_headways_cnt: number;
+  total_arrivals_cnt: number;
+  observed_days_cnt: number;
+  actual_departures_per_hour_peak: number;
+  scheduled_departures_per_hour_peak: number;
+  actual_departures_per_hour_day: number;
+  scheduled_departures_per_hour_day: number;
+  actual_departures_per_hour_avg: number;
+  scheduled_departures_per_hour_avg: number;
+  supply_delivery_pct: number | null;
+  stop_awt_min: number | null;
+  stop_swt_min: number | null;
+  stop_ewt_min: number | null;
+  stop_adherence_pct: number | null;
+  stop_bunching_rate_pct: number | null;
+  stop_gap_rate_pct: number | null;
+}
+
+export interface StopsListResponse {
+  city_id: string;
+  data_source: DataSourceMeta;
+  total: number;
+  summary_stats: {
+    active_stops_cnt: number;
+    multimodal_stops_cnt: number;
+    avg_peak_veh_per_hour: number;
+    avg_ewt_min: number;
+    avg_adherence_pct: number;
+  };
+  items: StopSummary[];
+}
+
+export interface StopRouteDirectionStat {
+  route_id: string;
+  route_short_name: string;
+  route_long_name: string;
+  transport_mode: TransportMode;
+  operator_name: string;
+  route_color: string | null;
+  is_circular: boolean;
+  direction_id: number;
+  origin_stop_name: string | null;
+  destination_stop_name: string | null;
+  stop_order: number | null;
+  stop_pos: number | null;
+  arrivals_cnt: number;
+  valid_headways_cnt: number;
+  actual_vehicles_per_hour_peak: number;
+  scheduled_vehicles_per_hour_peak: number;
+  actual_vehicles_per_hour_day: number;
+  scheduled_vehicles_per_hour_day: number;
+  actual_vehicles_per_hour_avg: number;
+  scheduled_vehicles_per_hour_avg: number;
+  avg_actual_headway_min: number | null;
+  avg_scheduled_headway_min: number | null;
+  ewt_min: number | null;
+  headway_adherence_pct: number | null;
+  bunching_rate_pct: number | null;
+  gap_rate_pct: number | null;
+}
+
+export interface StopDirectionCorridor {
+  destination_label: string;
+  routes_cnt: number;
+  directions_cnt: number;
+  routes: string[];
+  modes: TransportMode[];
+  actual_vehicles_per_hour_peak: number;
+  scheduled_vehicles_per_hour_peak: number;
+  actual_vehicles_per_hour_avg: number;
+  combined_headway_min: number | null;
+}
+
+export interface StopModeBreakdown {
+  transport_mode: TransportMode;
+  routes_cnt: number;
+  directions_cnt: number;
+  actual_vehicles_per_hour_peak: number;
+  scheduled_vehicles_per_hour_peak: number;
+  actual_vehicles_per_hour_avg: number;
+}
+
+export interface StopHourlyArrivalPoint {
+  local_hour: number;
+  avg_arrivals_cnt: number;
+  total_arrivals_cnt: number;
+  observed_days_cnt: number;
+  awt_min: number | null;
+  swt_min: number | null;
+  ewt_min: number | null;
+  bunching_rate_pct: number | null;
+}
+
+export interface NearbyPlatformInfo {
+  stop_id: string;
+  stop_code: string | null;
+  stop_name: string;
+  stop_lat: number;
+  stop_lon: number;
+  distance_m: number;
+  is_same_name: boolean;
+  modes: TransportMode[];
+  routes: string[];
+  actual_departures_per_hour_peak: number;
+}
+
+export interface StopDetailResponse {
+  city_id: string;
+  data_source: DataSourceMeta;
+  summary: StopSummary;
+  directions: StopRouteDirectionStat[];
+  corridors: StopDirectionCorridor[];
+  mode_breakdown: StopModeBreakdown[];
+  hourly_profile: StopHourlyArrivalPoint[];
+  nearby_platforms: NearbyPlatformInfo[];
 }

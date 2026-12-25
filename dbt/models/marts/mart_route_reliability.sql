@@ -37,6 +37,7 @@ headway_agg AS (
         route_id,
         direction_id,
         COUNT(*) AS valid_headways_cnt,
+        COUNT_IF(scheduled_headway_sec IS NOT NULL) AS matched_headways_cnt,
         COUNT(DISTINCT vehicle_id) AS headway_vehicles_cnt,
         COUNT(DISTINCT service_date) AS observed_days_cnt,
         AVG(CAST(actual_headway_sec AS DOUBLE)) AS avg_actual_headway_sec,
@@ -80,9 +81,12 @@ base AS (
         rc.track_length_m,
         rc.track_length_km,
         rc.stops_cnt,
+        rc.origin_stop_name,
+        rc.destination_stop_name,
         COALESCE(ta.completed_trips_cnt, 0) AS completed_trips_cnt,
         COALESCE(ta.active_vehicles_cnt, ha.headway_vehicles_cnt, 0) AS active_vehicles_cnt,
         COALESCE(ha.valid_headways_cnt, 0) AS valid_headways_cnt,
+        COALESCE(ha.matched_headways_cnt, 0) AS matched_headways_cnt,
         COALESCE(ha.observed_days_cnt, 0) AS observed_days_cnt,
         ROUND(ha.avg_actual_headway_sec / 60.0, 1) AS avg_actual_headway_min,
         ROUND(ha.median_actual_headway_sec / 60.0, 1) AS median_actual_headway_min,
@@ -140,46 +144,31 @@ scored AS (
             1
         ) AS score_ewt_component
     FROM base b
+),
+final_scored AS (
+    SELECT
+        s.*,
+        ROUND(
+            0.40 * s.score_adherence_component
+            + 0.25 * s.score_bunching_component
+            + 0.20 * s.score_gap_component
+            + 0.15 * s.score_ewt_component,
+            1
+        ) AS reliability_score
+    FROM scored s
 )
 SELECT
-    s.*,
-    ROUND(
-        0.40 * s.score_adherence_component
-        + 0.25 * s.score_bunching_component
-        + 0.20 * s.score_gap_component
-        + 0.15 * s.score_ewt_component,
-        1
-    ) AS reliability_score,
+    f.*,
     CASE
-        WHEN (
-            0.40 * s.score_adherence_component
-            + 0.25 * s.score_bunching_component
-            + 0.20 * s.score_gap_component
-            + 0.15 * s.score_ewt_component
-        ) >= 85.0 THEN 'A'
-        WHEN (
-            0.40 * s.score_adherence_component
-            + 0.25 * s.score_bunching_component
-            + 0.20 * s.score_gap_component
-            + 0.15 * s.score_ewt_component
-        ) >= 72.0 THEN 'B'
-        WHEN (
-            0.40 * s.score_adherence_component
-            + 0.25 * s.score_bunching_component
-            + 0.20 * s.score_gap_component
-            + 0.15 * s.score_ewt_component
-        ) >= 58.0 THEN 'C'
-        WHEN (
-            0.40 * s.score_adherence_component
-            + 0.25 * s.score_bunching_component
-            + 0.20 * s.score_gap_component
-            + 0.15 * s.score_ewt_component
-        ) >= 42.0 THEN 'D'
+        WHEN f.reliability_score >= 85.0 THEN 'A'
+        WHEN f.reliability_score >= 72.0 THEN 'B'
+        WHEN f.reliability_score >= 58.0 THEN 'C'
+        WHEN f.reliability_score >= 42.0 THEN 'D'
         ELSE 'F'
     END AS reliability_grade,
     CASE
-        WHEN s.valid_headways_cnt >= 50 THEN 'high'
-        WHEN s.valid_headways_cnt >= 15 THEN 'medium'
+        WHEN f.valid_headways_cnt >= 50 THEN 'high'
+        WHEN f.valid_headways_cnt >= 15 THEN 'medium'
         ELSE 'low'
     END AS confidence_level
-FROM scored s
+FROM final_scored f

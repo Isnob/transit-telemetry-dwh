@@ -53,13 +53,19 @@ trip_first_departure AS (
         city_id,
         trip_id,
         MIN(
-            TRY_CAST(split_part(TRIM(departure_time), ':', 1) AS INTEGER) * 3600
-            + TRY_CAST(split_part(TRIM(departure_time), ':', 2) AS INTEGER) * 60
-            + TRY_CAST(split_part(TRIM(departure_time), ':', 3) AS INTEGER)
+            TRY_CAST(split_part(dep_raw, ':', 1) AS INTEGER) * 3600
+            + TRY_CAST(split_part(dep_raw, ':', 2) AS INTEGER) * 60
+            + TRY_CAST(split_part(dep_raw, ':', 3) AS INTEGER)
         ) AS dep_sec
-    FROM {{ source('gtfs_static', 'stop_times') }}
-    WHERE stop_sequence IN (0, 1)
-      AND departure_time IS NOT NULL
+    FROM (
+        SELECT
+            city_id,
+            trip_id,
+            COALESCE(NULLIF(TRIM(departure_time), ''), NULLIF(TRIM(arrival_time), '')) AS dep_raw
+        FROM {{ source('gtfs_static', 'stop_times') }}
+        WHERE stop_sequence IN (0, 1)
+    ) t_dep
+    WHERE dep_raw IS NOT NULL
     GROUP BY city_id, trip_id
 ),
 stop_times_departures AS (
@@ -72,7 +78,11 @@ stop_times_departures AS (
         LAG(fd.dep_sec) OVER (
             PARTITION BY t.city_id, t.route_id, COALESCE(t.direction_id, 0), t.service_id
             ORDER BY fd.dep_sec
-        ) AS prev_dep_sec
+        ) AS prev_dep_sec,
+        LEAD(fd.dep_sec) OVER (
+            PARTITION BY t.city_id, t.route_id, COALESCE(t.direction_id, 0), t.service_id
+            ORDER BY fd.dep_sec
+        ) AS next_dep_sec
     FROM {{ source('gtfs_static', 'trips') }} t
     JOIN trip_first_departure fd
         ON fd.city_id = t.city_id
@@ -84,25 +94,48 @@ stop_times_departures AS (
        AND fk.service_id = t.service_id
     WHERE fk.route_id IS NULL
 ),
+stop_times_intervals AS (
+    SELECT
+        city_id,
+        route_id,
+        direction_id,
+        service_id,
+        COALESCE(prev_dep_sec, dep_sec) AS span_start_sec,
+        dep_sec AS span_end_sec,
+        COALESCE(dep_sec - prev_dep_sec, next_dep_sec - dep_sec) AS gap_sec
+    FROM stop_times_departures
+),
+stop_times_expanded AS (
+    SELECT
+        si.city_id,
+        si.route_id,
+        si.direction_id,
+        si.service_id,
+        hr.hour_idx * 3600 AS start_sec,
+        (hr.hour_idx + 1) * 3600 AS end_sec,
+        si.gap_sec
+    FROM stop_times_intervals si
+    CROSS JOIN UNNEST(
+        SEQUENCE(
+            CAST(FLOOR(CAST(si.span_start_sec AS DOUBLE) / 3600.0) AS INTEGER),
+            CAST(FLOOR(CAST(GREATEST(si.span_start_sec, si.span_end_sec - 1) AS DOUBLE) / 3600.0) AS INTEGER)
+        )
+    ) AS hr(hour_idx)
+    WHERE si.gap_sec IS NOT NULL
+      AND si.gap_sec BETWEEN 60 AND 10800
+),
 stop_times_plan AS (
     SELECT
         city_id,
         route_id,
         direction_id,
         service_id,
-        CAST(FLOOR(CAST(dep_sec AS DOUBLE) / 3600.0) AS INTEGER) * 3600 AS start_sec,
-        (CAST(FLOOR(CAST(dep_sec AS DOUBLE) / 3600.0) AS INTEGER) + 1) * 3600 AS end_sec,
-        CAST(ROUND(AVG(CAST(dep_sec - prev_dep_sec AS DOUBLE))) AS INTEGER) AS scheduled_headway_sec,
+        start_sec,
+        end_sec,
+        CAST(ROUND(AVG(CAST(gap_sec AS DOUBLE))) AS INTEGER) AS scheduled_headway_sec,
         'stop_times' AS plan_source
-    FROM stop_times_departures
-    WHERE prev_dep_sec IS NOT NULL
-      AND (dep_sec - prev_dep_sec) BETWEEN 60 AND 7200
-    GROUP BY
-        city_id,
-        route_id,
-        direction_id,
-        service_id,
-        CAST(FLOOR(CAST(dep_sec AS DOUBLE) / 3600.0) AS INTEGER)
+    FROM stop_times_expanded
+    GROUP BY city_id, route_id, direction_id, service_id, start_sec, end_sec
 ),
 combined_raw AS (
     SELECT * FROM freq_plan

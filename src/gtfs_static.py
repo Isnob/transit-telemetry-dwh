@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ssl
 import zipfile
 from pathlib import Path
 
@@ -15,7 +14,7 @@ from pyspark.sql.types import (
     StructType,
 )
 
-from src.config import BASE_DIR, env, load_cities
+from src.config import BASE_DIR, build_ssl_verify, env, load_cities
 from src.route_geometry import rebuild_route_geometry
 from src.utils import create_spark_session, ensure_namespaces
 
@@ -192,9 +191,7 @@ def download_gtfs(city: dict) -> Path:
     gtfs_dir = BASE_DIR / "data" / f"gtfs_{city['city_id']}"
     gtfs_dir.mkdir(parents=True, exist_ok=True)
 
-    verify: ssl.SSLContext | bool = (
-        ssl.create_default_context(cafile=str(city["ca_file"])) if city["ca_file"] is not None else True
-    )
+    verify = build_ssl_verify(city)
     with httpx.stream("GET", city["gtfs_static_url"], timeout=120, follow_redirects=True, verify=verify) as response:
         response.raise_for_status()
         with zip_path.open("wb") as f:

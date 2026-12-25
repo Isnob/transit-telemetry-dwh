@@ -123,6 +123,8 @@ class RouteSummary(BaseModel):
     route_color: str | None = None
     track_length_km: float | None = None
     stops_cnt: int = 0
+    origin_stop_name: str | None = None
+    destination_stop_name: str | None = None
     completed_trips_cnt: int = 0
     active_vehicles_cnt: int = 0
     valid_headways_cnt: int = 0
@@ -355,3 +357,126 @@ class PipelineHealthRow(BaseModel):
 class PipelineHealthResponse(BaseModel):
     data_source: DataSourceMeta
     cities: list[PipelineHealthRow]
+
+
+class StopSummary(BaseModel):
+    city_id: str
+    stop_id: str
+    stop_code: str | None = None
+    stop_name: str
+    stop_lat: float
+    stop_lon: float
+    wheelchair_boarding: int | None = None
+    routes_cnt: int = 0
+    directions_cnt: int = 0
+    modes: list[str] = Field(default_factory=list)
+    routes: list[str] = Field(default_factory=list)
+    valid_headways_cnt: int = 0
+    total_arrivals_cnt: int = 0
+    observed_days_cnt: int = 0
+    actual_departures_per_hour_peak: float = 0.0
+    scheduled_departures_per_hour_peak: float = 0.0
+    actual_departures_per_hour_day: float = 0.0
+    scheduled_departures_per_hour_day: float = 0.0
+    actual_departures_per_hour_avg: float = 0.0
+    scheduled_departures_per_hour_avg: float = 0.0
+    supply_delivery_pct: float | None = None
+    stop_awt_min: float | None = None
+    stop_swt_min: float | None = None
+    stop_ewt_min: float | None = None
+    stop_adherence_pct: float | None = None
+    stop_bunching_rate_pct: float | None = None
+    stop_gap_rate_pct: float | None = None
+
+
+class StopsListResponse(BaseModel):
+    city_id: str
+    data_source: DataSourceMeta
+    total: int
+    summary_stats: dict[str, float | int]
+    items: list[StopSummary]
+
+
+class StopRouteDirectionStat(BaseModel):
+    route_id: str
+    route_short_name: str
+    route_long_name: str
+    transport_mode: str
+    operator_name: str
+    route_color: str | None = None
+    is_circular: bool = False
+    direction_id: int
+    origin_stop_name: str | None = None
+    destination_stop_name: str | None = None
+    stop_order: int | None = None
+    stop_pos: float | None = None
+    arrivals_cnt: int = 0
+    valid_headways_cnt: int = 0
+    actual_vehicles_per_hour_peak: float = 0.0
+    scheduled_vehicles_per_hour_peak: float = 0.0
+    actual_vehicles_per_hour_day: float = 0.0
+    scheduled_vehicles_per_hour_day: float = 0.0
+    actual_vehicles_per_hour_avg: float = 0.0
+    scheduled_vehicles_per_hour_avg: float = 0.0
+    avg_actual_headway_min: float | None = None
+    avg_scheduled_headway_min: float | None = None
+    ewt_min: float | None = None
+    headway_adherence_pct: float | None = None
+    bunching_rate_pct: float | None = None
+    gap_rate_pct: float | None = None
+
+
+class StopDirectionCorridor(BaseModel):
+    destination_label: str
+    routes_cnt: int
+    directions_cnt: int
+    routes: list[str]
+    modes: list[str]
+    actual_vehicles_per_hour_peak: float
+    scheduled_vehicles_per_hour_peak: float
+    actual_vehicles_per_hour_avg: float
+    combined_headway_min: float | None = None
+
+
+class StopModeBreakdown(BaseModel):
+    transport_mode: str
+    routes_cnt: int
+    directions_cnt: int
+    actual_vehicles_per_hour_peak: float
+    scheduled_vehicles_per_hour_peak: float
+    actual_vehicles_per_hour_avg: float
+
+
+class StopHourlyArrivalPoint(BaseModel):
+    local_hour: int
+    avg_arrivals_cnt: float
+    total_arrivals_cnt: int
+    observed_days_cnt: int
+    awt_min: float | None = None
+    swt_min: float | None = None
+    ewt_min: float | None = None
+    bunching_rate_pct: float | None = None
+
+
+class NearbyPlatformInfo(BaseModel):
+    stop_id: str
+    stop_code: str | None = None
+    stop_name: str
+    stop_lat: float
+    stop_lon: float
+    distance_m: int
+    is_same_name: bool
+    modes: list[str]
+    routes: list[str]
+    actual_departures_per_hour_peak: float
+
+
+class StopDetailResponse(BaseModel):
+    city_id: str
+    data_source: DataSourceMeta
+    summary: StopSummary
+    directions: list[StopRouteDirectionStat]
+    corridors: list[StopDirectionCorridor]
+    mode_breakdown: list[StopModeBreakdown]
+    hourly_profile: list[StopHourlyArrivalPoint]
+    nearby_platforms: list[NearbyPlatformInfo]

@@ -10,6 +10,8 @@ import type {
   ReliabilityGrade,
   RouteDetailResponse,
   RoutesListResponse,
+  StopDetailResponse,
+  StopsListResponse,
   TransportMode,
 } from "../types/api";
 
@@ -17,7 +19,7 @@ const API_BASE = "/api/v1";
 
 async function fetchJson<T>(
   path: string,
-  params?: Record<string, string | number | undefined | null>,
+  params?: Record<string, string | number | boolean | undefined | null>,
   signal?: AbortSignal,
 ): Promise<T> {
   const qs = new URLSearchParams();
@@ -63,9 +65,11 @@ export const api = {
       operator?: string | null;
       search?: string;
       directionId?: number | null;
+      includeUnobserved?: boolean;
       sortBy?: string;
       sortDir?: "asc" | "desc";
       limit?: number;
+      offset?: number;
     },
     signal?: AbortSignal,
   ) =>
@@ -74,13 +78,15 @@ export const api = {
       {
         city_id: cityId,
         mode: opts?.mode ?? undefined,
-        grade: opts?.grade ?? undefined,
+        grade: opts?.grade && opts.grade !== "—" ? opts.grade : undefined,
         operator: opts?.operator ?? undefined,
         search: opts?.search?.trim() || undefined,
         direction_id: opts?.directionId ?? undefined,
+        include_unobserved: opts?.includeUnobserved ? true : undefined,
         sort_by: opts?.sortBy,
         sort_dir: opts?.sortDir,
-        limit: opts?.limit ?? 150,
+        limit: opts?.limit ?? 120,
+        offset: opts?.offset && opts.offset > 0 ? opts.offset : undefined,
       },
       signal,
     ),
@@ -94,6 +100,41 @@ export const api = {
     fetchJson<RouteDetailResponse>(
       `/routes/${encodeURIComponent(routeId)}`,
       { city_id: cityId, direction_id: directionId ?? undefined },
+      signal,
+    ),
+
+  getStops: (
+    cityId: string,
+    opts?: {
+      mode?: TransportMode | null;
+      search?: string;
+      includeUnobserved?: boolean;
+      sortBy?: string;
+      sortDir?: "asc" | "desc";
+      limit?: number;
+      offset?: number;
+    },
+    signal?: AbortSignal,
+  ) =>
+    fetchJson<StopsListResponse>(
+      "/stops",
+      {
+        city_id: cityId,
+        mode: opts?.mode ?? undefined,
+        search: opts?.search?.trim() || undefined,
+        include_unobserved: opts?.includeUnobserved ? true : undefined,
+        sort_by: opts?.sortBy ?? "actual_departures_per_hour_peak",
+        sort_dir: opts?.sortDir ?? "desc",
+        limit: opts?.limit ?? 100,
+        offset: opts?.offset && opts.offset > 0 ? opts.offset : undefined,
+      },
+      signal,
+    ),
+
+  getStopDetail: (cityId: string, stopId: string, signal?: AbortSignal) =>
+    fetchJson<StopDetailResponse>(
+      `/stops/${encodeURIComponent(stopId)}`,
+      { city_id: cityId },
       signal,
     ),
 

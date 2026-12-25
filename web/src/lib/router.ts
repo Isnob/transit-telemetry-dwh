@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { BottleneckClass, DayType, ReliabilityGrade, TransportMode } from "../types/api";
 
-export type NavSection = "overview" | "routes" | "bottlenecks" | "location" | "carriers";
+export type NavSection = "overview" | "routes" | "stops" | "bottlenecks" | "location" | "carriers";
 export type CarriersTab = "sla" | "health";
 
 export interface AppRouteState {
@@ -9,6 +9,8 @@ export interface AppRouteState {
   section: NavSection;
   routeId: string | null;
   directionId: number | null;
+  stopId: string | null;
+  includeUnobserved: boolean;
   mode: TransportMode | null;
   dayType: DayType | null;
   grade: ReliabilityGrade | null;
@@ -22,7 +24,14 @@ export interface AppRouteState {
   radiusM: number | null;
 }
 
-const VALID_SECTIONS = new Set<NavSection>(["overview", "routes", "bottlenecks", "location", "carriers"]);
+const VALID_SECTIONS = new Set<NavSection>([
+  "overview",
+  "routes",
+  "stops",
+  "bottlenecks",
+  "location",
+  "carriers",
+]);
 const VALID_MODES = new Set<TransportMode>(["bus", "tram", "trolley", "metro", "rail", "ferry"]);
 const VALID_DAYS = new Set<DayType>(["weekday", "weekend"]);
 const VALID_GRADES = new Set<ReliabilityGrade>(["A", "B", "C", "D", "F"]);
@@ -45,6 +54,7 @@ export function parseLocation(pathname: string, searchStr: string): AppRouteStat
   let cityId = "spb";
   let section: NavSection = "overview";
   let routeId: string | null = null;
+  let stopId: string | null = null;
   let carriersTab: CarriersTab = "sla";
 
   if (segments.length >= 1) {
@@ -52,6 +62,8 @@ export function parseLocation(pathname: string, searchStr: string): AppRouteStat
       section = segments[0] as NavSection;
       if (section === "routes" && segments[1]) {
         routeId = segments[1];
+      } else if (section === "stops" && segments[1]) {
+        stopId = segments[1];
       } else if (section === "carriers" && segments[1] === "health") {
         carriersTab = "health";
       }
@@ -62,6 +74,8 @@ export function parseLocation(pathname: string, searchStr: string): AppRouteStat
       }
       if (section === "routes" && segments[2]) {
         routeId = segments[2];
+      } else if (section === "stops" && segments[2]) {
+        stopId = segments[2];
       } else if (section === "carriers" && segments[2] === "health") {
         carriersTab = "health";
       }
@@ -80,6 +94,7 @@ export function parseLocation(pathname: string, searchStr: string): AppRouteStat
   const rawDir = params.get("dir");
   const directionId = rawDir === "0" ? 0 : rawDir === "1" ? 1 : null;
 
+  const includeUnobserved = params.get("all") === "1";
   const operator = params.get("operator") || null;
   const search = params.get("q") || "";
 
@@ -117,6 +132,8 @@ export function parseLocation(pathname: string, searchStr: string): AppRouteStat
     section,
     routeId,
     directionId,
+    stopId,
+    includeUnobserved,
     mode,
     dayType,
     grade,
@@ -135,6 +152,8 @@ export function buildUrl(state: AppRouteState): string {
   const parts = [encodeURIComponent(state.cityId), state.section];
   if (state.section === "routes" && state.routeId) {
     parts.push(encodeURIComponent(state.routeId));
+  } else if (state.section === "stops" && state.stopId) {
+    parts.push(encodeURIComponent(state.stopId));
   } else if (state.section === "carriers" && state.carriersTab === "health") {
     parts.push("health");
   }
@@ -152,8 +171,13 @@ export function buildUrl(state: AppRouteState): string {
     } else {
       if (state.grade) params.set("grade", state.grade);
       if (state.operator) params.set("operator", state.operator);
+      if (state.includeUnobserved) params.set("all", "1");
       if (state.search.trim()) params.set("q", state.search.trim());
     }
+  }
+  if (state.section === "stops" && !state.stopId) {
+    if (state.includeUnobserved) params.set("all", "1");
+    if (state.search.trim()) params.set("q", state.search.trim());
   }
   if (state.section === "bottlenecks") {
     if (state.bottleneckClass) params.set("class", state.bottleneckClass);

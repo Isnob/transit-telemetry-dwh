@@ -14,10 +14,14 @@ import {
 } from "recharts";
 import {
   ArrowLeft,
+  ArrowRight,
   ArrowUpDown,
   ChevronRight,
+  Info,
+  Moon,
   RefreshCw,
   Search,
+  Signpost,
   X,
 } from "lucide-react";
 import { api } from "../lib/api";
@@ -38,6 +42,7 @@ import {
   RoutePill,
 } from "../components/Badges";
 import { InfoPopover } from "../components/InfoPopover";
+import { PaginationBar } from "../components/PaginationBar";
 import { RouteMap } from "../components/RouteMap";
 import { WavyProgress } from "../components/WavyProgress";
 
@@ -51,11 +56,16 @@ interface RoutesPageProps {
   onChangeGradeFilter: (g: ReliabilityGrade | null) => void;
   searchQuery: string;
   onChangeSearchQuery: (q: string) => void;
+  includeUnobserved: boolean;
+  onToggleIncludeUnobserved: (next: boolean) => void;
   initialOperatorFilter: string | null;
   onClearOperatorFilter: () => void;
   onDataSource: (meta: DataSourceMeta) => void;
   onOpenBottleneck: (seg: BottleneckSegment) => void;
+  onOpenStop: (stopId: string) => void;
 }
+
+const PAGE_SIZE = 120;
 
 const HIST_COLORS: Record<string, string> = {
   bunched: "#DC2626",
@@ -75,10 +85,13 @@ export function RoutesPage({
   onChangeGradeFilter,
   searchQuery,
   onChangeSearchQuery,
+  includeUnobserved,
+  onToggleIncludeUnobserved,
   initialOperatorFilter,
   onClearOperatorFilter,
   onDataSource,
   onOpenBottleneck,
+  onOpenStop,
 }: RoutesPageProps) {
   const [routes, setRoutes] = useState<RouteSummary[]>([]);
   const [total, setTotal] = useState(0);
@@ -87,10 +100,15 @@ export function RoutesPage({
 
   const [sortBy, setSortBy] = useState<string>("reliability_score");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [offset, setOffset] = useState(0);
 
   const [detail, setDetail] = useState<RouteDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [highlightedStopId, setHighlightedStopId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setOffset(0);
+  }, [cityId, mode, gradeFilter, initialOperatorFilter, searchQuery, includeUnobserved, sortBy, sortDir]);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -104,9 +122,11 @@ export function RoutesPage({
           grade: gradeFilter,
           operator: initialOperatorFilter,
           search: searchQuery,
+          includeUnobserved,
           sortBy,
           sortDir,
-          limit: 200,
+          limit: PAGE_SIZE,
+          offset,
         },
         ctrl.signal,
       )
@@ -121,7 +141,7 @@ export function RoutesPage({
       })
       .finally(() => setLoading(false));
     return () => ctrl.abort();
-  }, [cityId, mode, gradeFilter, initialOperatorFilter, searchQuery, sortBy, sortDir, onDataSource]);
+  }, [cityId, mode, gradeFilter, initialOperatorFilter, searchQuery, includeUnobserved, sortBy, sortDir, offset, onDataSource]);
 
   useEffect(() => {
     if (!selectedRoute) {
@@ -172,6 +192,7 @@ export function RoutesPage({
     }
 
     const s = detail.summary;
+    const highlightedStop = detail.stop_profile.find((sp) => sp.stop_id === highlightedStopId) ?? null;
     const slowestSegs = [...detail.segments]
       .sort((a, b) => b.severity_score - a.severity_score)
       .slice(0, 6);
@@ -206,6 +227,16 @@ export function RoutesPage({
           )}
         </div>
 
+        {s.valid_headways_cnt === 0 && (
+          <div className="m3e-card flex items-start gap-3 border-amber-200 bg-amber-50/85 p-4 text-xs text-amber-950">
+            <Info className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-600" />
+            <div>
+              <span className="font-semibold">По этому направлению пока нет накопленных GPS-интервалов.</span>{" "}
+              Отображены паспорт, геометрия трассы и последовательность остановок из справочника GTFS Static.
+            </div>
+          </div>
+        )}
+
         {/* Route Passport Header Card */}
         <div className="m3e-card p-5">
           <div className="flex flex-wrap items-start justify-between gap-4">
@@ -218,9 +249,20 @@ export function RoutesPage({
                     Кольцевой
                   </span>
                 )}
+                {s.is_night && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-semibold text-white">
+                    <Moon className="h-3 w-3" /> Ночной
+                  </span>
+                )}
                 <span className="text-xs text-[#6B7A94]">ID: {s.route_id}</span>
               </div>
               <h2 className="text-lg font-bold tracking-tight text-[#0D1626]">{s.route_long_name}</h2>
+              {(s.origin_stop_name || s.destination_stop_name) && (
+                <p className="text-xs font-medium text-[#1F2D45]">
+                  Направление: {s.origin_stop_name ?? "Старт"} {s.is_circular ? "↻" : "→"}{" "}
+                  {s.destination_stop_name ?? "Финиш"}
+                </p>
+              )}
               <p className="text-xs text-[#4A5872]">
                 Перевозчик: <span className="font-semibold text-[#1F2D45]">{s.operator_name}</span> · Трасса{" "}
                 <span className="font-mono-num font-semibold text-[#1F2D45]">{fmtNum(s.track_length_km, 2)} км</span> ·{" "}
@@ -311,15 +353,26 @@ export function RoutesPage({
         {/* Map + Headway Distribution */}
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
           <div className="m3e-card p-5 xl:col-span-2">
-            <div className="mb-3 flex items-center justify-between">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-[15px] font-bold tracking-tight text-[#0D1626]">
                   География трассы и скорости по перегонам
                 </h3>
                 <p className="text-xs text-[#4A5872]">
-                  Реальная геометрия GTFS · наведите на перегон или остановку для диагностики
+                  Реальная геометрия GTFS · кликните на остановку на карте или графике для перехода к её статистике
                 </p>
               </div>
+              {highlightedStop && (
+                <button
+                  type="button"
+                  onClick={() => onOpenStop(highlightedStop.stop_id)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[var(--hue-container)] px-3 py-1.5 text-xs font-semibold text-[var(--hue-on-container)] transition-transform hover:brightness-98 active:scale-97"
+                >
+                  <Signpost className="h-3.5 w-3.5" />
+                  <span>Статистика «{highlightedStop.stop_name}»</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
             <RouteMap
               trackCoords={detail.track_coords}
@@ -437,7 +490,7 @@ export function RoutesPage({
                     }}
                     formatter={(value: number, name: string) =>
                       name === "ewt_min"
-                        ? [`+${value.toFixed(2)} мин`, "EWT на остановке"]
+                        ? [fmtSigned(value, 2, " мин"), "EWT на остановке"]
                         : [`${value.toFixed(1)}%`, "Доля пачек"]
                     }
                   />
@@ -530,7 +583,74 @@ export function RoutesPage({
           </div>
         </div>
 
+        {/* Route Stops Interactive List */}
+        {detail.stop_profile.length > 0 && (
+          <div className="m3e-card overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#0D1626]/7 px-5 py-3.5">
+              <div>
+                <h3 className="text-[15px] font-bold tracking-tight text-[#0D1626]">
+                  Остановки маршрута по ходу движения ({detail.stop_profile.length})
+                </h3>
+                <p className="text-xs text-[#4A5872]">
+                  Нажмите на остановку, чтобы открыть её статистику: сколько транспорта приходит в час и по каким направлениям
+                </p>
+              </div>
+            </div>
+            <div className="max-h-[280px] overflow-auto">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="sticky top-0 bg-[#F2F6FC]">
+                  <tr className="border-b border-[#0D1626]/8 text-[10.5px] font-semibold tracking-wide text-[#4A5872] uppercase">
+                    <th className="py-2.5 pr-2 pl-5">#</th>
+                    <th className="px-2 py-2.5">Остановка</th>
+                    <th className="px-2 py-2.5 text-right">Позиция</th>
+                    <th className="px-2 py-2.5 text-right">Интервал (факт / план)</th>
+                    <th className="px-2 py-2.5 text-right">Лишн. ож. (EWT)</th>
+                    <th className="px-2 py-2.5 text-right">Пачки</th>
+                    <th className="py-2.5 pr-5 pl-2 text-right">В графике</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#0D1626]/6">
+                  {detail.stop_profile.map((sp) => (
+                    <tr
+                      key={`${sp.stop_order}:${sp.stop_id}`}
+                      onMouseEnter={() => setHighlightedStopId(sp.stop_id)}
+                      onClick={() => onOpenStop(sp.stop_id)}
+                      className={`group cursor-pointer transition-colors ${
+                        highlightedStopId === sp.stop_id ? "bg-[var(--hue-container)]/50" : "hover:bg-[#EDF2FA]/75"
+                      }`}
+                    >
+                      <td className="font-mono-num py-2 pr-2 pl-5 text-[#6B7A94]">{sp.stop_order}</td>
+                      <td className="px-2 py-2 font-medium text-[#0D1626] group-hover:text-[var(--hue-accent)]">
+                        {sp.stop_name}
+                      </td>
+                      <td className="font-mono-num px-2 py-2 text-right text-[#5B6B84]">
+                        {Math.round(sp.stop_pos * 100)}%
+                      </td>
+                      <td className="font-mono-num px-2 py-2 text-right text-[#384760]">
+                        {fmtNum(sp.avg_actual_headway_min, 1)} / {fmtNum(sp.avg_scheduled_headway_min, 1)} мин
+                      </td>
+                      <td className="font-mono-num px-2 py-2 text-right font-semibold text-[#1F2D45]">
+                        {fmtSigned(sp.ewt_min, 2, " мин")}
+                      </td>
+                      <td className="font-mono-num px-2 py-2 text-right text-red-700">
+                        {sp.bunching_rate_pct !== null ? `${sp.bunching_rate_pct.toFixed(1)}%` : "—"}
+                      </td>
+                      <td className="font-mono-num py-2 pr-5 pl-2 text-right text-[#384760]">
+                        <div className="inline-flex items-center gap-1">
+                          <span>{sp.headway_adherence_pct !== null ? `${sp.headway_adherence_pct.toFixed(1)}%` : "—"}</span>
+                          <ChevronRight className="h-3.5 w-3.5 text-[#8A97AE] group-hover:text-[var(--hue-accent)]" />
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
         {/* Slowest Segments of This Route */}
+        {slowestSegs.length > 0 && (
         <div className="m3e-card p-5">
           <h3 className="text-[15px] font-bold tracking-tight text-[#0D1626]">Самые медленные перегоны маршрута</h3>
           <p className="mt-0.5 text-xs text-[#4A5872]">
@@ -581,6 +701,7 @@ export function RoutesPage({
             </table>
           </div>
         </div>
+        )}
       </div>
     );
   }
@@ -622,6 +743,25 @@ export function RoutesPage({
                 {g}
               </button>
             ))}
+          </div>
+
+          <div className="m3e-segmented" role="group" aria-label="Покрытие маршрутов">
+            <button
+              type="button"
+              data-active={!includeUnobserved}
+              onClick={() => onToggleIncludeUnobserved(false)}
+              className="m3e-segmented-btn"
+            >
+              С GPS-интервалами
+            </button>
+            <button
+              type="button"
+              data-active={includeUnobserved}
+              onClick={() => onToggleIncludeUnobserved(true)}
+              className="m3e-segmented-btn"
+            >
+              Все маршруты GTFS
+            </button>
           </div>
 
           {initialOperatorFilter && (
@@ -713,6 +853,18 @@ export function RoutesPage({
                           </div>
                           <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#6B7A94]">
                             <span>{fmtDirectionLabel(r.direction_id)}</span>
+                            {r.is_circular && (
+                              <>
+                                <span>·</span>
+                                <span className="font-semibold text-[var(--hue-accent)]">Кольцо</span>
+                              </>
+                            )}
+                            {r.is_night && (
+                              <>
+                                <span>·</span>
+                                <span className="font-semibold text-slate-700">Ночной</span>
+                              </>
+                            )}
                             <span>·</span>
                             <span>{fmtNum(r.track_length_km, 1)} км</span>
                             <span>·</span>
@@ -759,6 +911,13 @@ export function RoutesPage({
             </tbody>
           </table>
         </div>
+        <PaginationBar
+          total={total}
+          limit={PAGE_SIZE}
+          offset={offset}
+          onChangeOffset={setOffset}
+          itemLabel="направлений маршрутов"
+        />
       </div>
     </div>
   );

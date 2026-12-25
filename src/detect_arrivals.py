@@ -6,7 +6,14 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from src.config import env
-from src.utils import MAX_DIST_DEG, MAX_JUMP_POS, MAX_JUMP_SEC, utc_dt
+from src.utils import (
+    CIRCULAR_END_MAX,
+    CIRCULAR_WRAP_MIN,
+    MAX_DIST_DEG,
+    MAX_JUMP_POS,
+    MAX_JUMP_SEC,
+    utc_dt,
+)
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -48,8 +55,10 @@ def interpolate_arrivals(
     trip: TripRow,
     pings: list[tuple[int, float]],
     stops: list[RouteStop],
+    *,
+    is_circular: bool = False,
 ) -> list[StopArrival]:
-    """Линейно интерполирует время прохождения остановок между соседними пингами."""
+    """Линейно интерполирует время прохождения остановок между соседними пингами (включая замыкание колец)."""
     if len(pings) < 2 or not stops:
         return []
 
@@ -62,14 +71,21 @@ def interpolate_arrivals(
         stop_idx += 1
 
     for ts, pos in pings[1:]:
+        is_wrap = (
+            is_circular
+            and prev_pos >= CIRCULAR_WRAP_MIN
+            and pos <= CIRCULAR_END_MAX
+        )
+        eff_pos = (1.0 + pos) if is_wrap else pos
+
         # Пропускаем явный телепорт вдоль линии маршрута
-        if (ts - prev_ts) < MAX_JUMP_SEC and abs(pos - prev_pos) > MAX_JUMP_POS:
+        if (ts - prev_ts) < MAX_JUMP_SEC and abs(eff_pos - prev_pos) > MAX_JUMP_POS:
             continue
 
-        if pos > prev_pos:
-            while stop_idx < len(stops) and stops[stop_idx].stop_pos <= pos:
+        if eff_pos > prev_pos:
+            while stop_idx < len(stops) and stops[stop_idx].stop_pos <= eff_pos:
                 stop = stops[stop_idx]
-                fraction = max(0.0, min(1.0, (stop.stop_pos - prev_pos) / (pos - prev_pos)))
+                fraction = max(0.0, min(1.0, (stop.stop_pos - prev_pos) / (eff_pos - prev_pos)))
                 arrival_ts = round(prev_ts + fraction * (ts - prev_ts))
                 arrivals.append(
                     StopArrival(
@@ -85,7 +101,7 @@ def interpolate_arrivals(
                 stop_idx += 1
 
         prev_ts = ts
-        prev_pos = pos
+        prev_pos = eff_pos if is_wrap else pos
 
     return arrivals
 
@@ -120,7 +136,7 @@ def _detect_arrivals_pandas(pdf: pd.DataFrame) -> pd.DataFrame:
     """Интерполирует прибытия для всех необработанных рейсов одного направления за день."""
     import pandas as pd
 
-    from src.utils import line_from_wkt, project_point
+    from src.utils import is_closed_loop, line_from_wkt, prepare_metric_track
 
     columns = [
         "city_id",
@@ -137,6 +153,8 @@ def _detect_arrivals_pandas(pdf: pd.DataFrame) -> pd.DataFrame:
     direction_id = int(pdf["direction_id"].iloc[0])
 
     line = line_from_wkt(str(pdf["wkt"].iloc[0]))
+    metric_track = prepare_metric_track(line)
+    circ = is_closed_loop(line)
     stops_raw = json.loads(str(pdf["stops_json"].iloc[0]))
     stops = [RouteStop(stop_id=str(s["stop_id"]), stop_pos=float(s["stop_pos"])) for s in stops_raw]
     if not stops:
@@ -159,11 +177,11 @@ def _detect_arrivals_pandas(pdf: pd.DataFrame) -> pd.DataFrame:
             ordered["lat"].astype(float),
             strict=True,
         ):
-            pos = project_point(line, lon, lat, MAX_DIST_DEG)
+            pos = metric_track.project(lon, lat, MAX_DIST_DEG)
             if pos is not None:
                 projected_pings.append((ts, pos))
 
-        for arrival in interpolate_arrivals(trip, projected_pings, stops):
+        for arrival in interpolate_arrivals(trip, projected_pings, stops, is_circular=circ):
             records.append(
                 (
                     arrival.city_id,
@@ -186,7 +204,6 @@ def run_detect_arrivals(
     catalog: str | None = None,
 ) -> int:
     """Распределённо рассчитывает и сливает прибытия на остановки в facts.fct_stop_arrivals."""
-    from pyspark.sql import Window
     from pyspark.sql import functions as F
     from pyspark.sql.types import (
         IntegerType,
@@ -195,6 +212,8 @@ def run_detect_arrivals(
         StructField,
         StructType,
     )
+
+    from src.route_geometry import select_main_tracks
 
     target_catalog = catalog or env("ICEBERG_CATALOG")
     arrivals_table = ensure_arrivals_table(spark, target_catalog)
@@ -211,20 +230,45 @@ def run_detect_arrivals(
         print("Required trips or route geometry tables do not exist yet; skipping detect_arrivals")
         return 0
 
+    tracks_df = spark.table(tracks_table)
+    stops_df = spark.table(stops_table)
     trips_df = spark.table(trips_table)
     existing_arrivals_df = spark.table(arrivals_table)
     if route_id is not None:
+        tracks_df = tracks_df.filter(F.col("route_id") == route_id)
+        stops_df = stops_df.filter(F.col("route_id") == route_id)
         trips_df = trips_df.filter(F.col("route_id") == route_id)
         existing_arrivals_df = existing_arrivals_df.filter(F.col("route_id") == route_id)
 
+    main_tracks_df = select_main_tracks(tracks_df).select(
+        "city_id", "route_id", "direction_id", "shape_id", "wkt"
+    )
+    dir_geom_stops_df = (
+        main_tracks_df.join(
+            stops_df.select("city_id", "route_id", "direction_id", "shape_id", "stop_id", "stop_pos"),
+            on=["city_id", "route_id", "direction_id", "shape_id"],
+            how="inner",
+        )
+        .groupBy("city_id", "route_id", "direction_id", "wkt")
+        .agg(
+            F.to_json(F.sort_array(F.collect_list(F.struct("stop_pos", "stop_id")))).alias("stops_json")
+        )
+    )
+
     pending_trips_df = (
-        trips_df.join(
-            existing_arrivals_df.select("trip_id").distinct(),
-            trips_df["id"] == existing_arrivals_df["trip_id"],
+        trips_df.withColumnRenamed("id", "trip_id")
+        .join(
+            existing_arrivals_df.select("city_id", "trip_id").distinct(),
+            on=["city_id", "trip_id"],
             how="left_anti",
         )
+        .join(
+            dir_geom_stops_df.select("city_id", "route_id", "direction_id"),
+            on=["city_id", "route_id", "direction_id"],
+            how="left_semi",
+        )
         .select(
-            F.col("id").alias("trip_id"),
+            "trip_id",
             "city_id",
             "route_id",
             "vehicle_id",
@@ -257,33 +301,6 @@ def run_detect_arrivals(
         )
         if route_id is not None:
             pings_df = pings_df.filter(F.col("route_id") == route_id)
-
-        tracks_df = spark.table(tracks_table)
-        stops_df = spark.table(stops_table)
-        if route_id is not None:
-            tracks_df = tracks_df.filter(F.col("route_id") == route_id)
-            stops_df = stops_df.filter(F.col("route_id") == route_id)
-
-        rank_win = Window.partitionBy("city_id", "route_id", "direction_id").orderBy(
-            F.col("length_m").desc(), F.col("shape_id").asc()
-        )
-        main_tracks_df = (
-            tracks_df.withColumn("_rn", F.row_number().over(rank_win))
-            .filter(F.col("_rn") == 1)
-            .select("city_id", "route_id", "direction_id", "shape_id", "wkt")
-        )
-
-        dir_geom_stops_df = (
-            main_tracks_df.join(
-                stops_df.select("city_id", "route_id", "direction_id", "shape_id", "stop_id", "stop_pos"),
-                on=["city_id", "route_id", "direction_id", "shape_id"],
-                how="inner",
-            )
-            .groupBy("city_id", "route_id", "direction_id", "wkt")
-            .agg(
-                F.to_json(F.sort_array(F.collect_list(F.struct("stop_pos", "stop_id")))).alias("stops_json")
-            )
-        )
 
         joined_df = (
             pending_trips_df.join(pings_df, on=["city_id", "route_id", "vehicle_id"], how="inner")

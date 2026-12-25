@@ -1,13 +1,7 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import type { NearbyStopInfo } from "../types/api";
-
-const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-const TILE_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
-
-function esc(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
+import { escapeHtml as esc, TILE_ATTR, TILE_URL } from "../lib/format";
 
 interface LocationMapProps {
   lat: number;

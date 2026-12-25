@@ -15,6 +15,7 @@ import type {
 import { Sidebar } from "./components/Sidebar";
 import { OverviewPage } from "./pages/OverviewPage";
 import { RoutesPage } from "./pages/RoutesPage";
+import { StopsPage } from "./pages/StopsPage";
 import { BottlenecksPage } from "./pages/BottlenecksPage";
 import { LocationScorePage } from "./pages/LocationScorePage";
 import { CarriersHealthPage } from "./pages/CarriersHealthPage";
@@ -24,7 +25,7 @@ const SECTION_META: Record<
   {
     title: string;
     subtitle: string;
-    hue: "blue" | "indigo" | "coral" | "emerald" | "violet";
+    hue: "blue" | "indigo" | "teal" | "coral" | "emerald" | "violet";
     showModeFilter: boolean;
     showDayFilter: boolean;
   }
@@ -38,8 +39,15 @@ const SECTION_META: Record<
   },
   routes: {
     title: "Паспорта и надёжность маршрутов",
-    subtitle: "Сравнительный рейтинг маршрутов, реальные трассы на карте и деградация графика от старта к финишу",
+    subtitle: "Все маршруты города, реальные трассы на карте и деградация графика от старта к финишу",
     hue: "indigo",
+    showModeFilter: true,
+    showDayFilter: false,
+  },
+  stops: {
+    title: "Статистика остановок и направлений",
+    subtitle: "Сколько в среднем транспорта приходит на каждую остановку, по каким направлениям и с каким ожиданием",
+    hue: "teal",
     showModeFilter: true,
     showDayFilter: false,
   },
@@ -111,17 +119,28 @@ export function App() {
   const activeSection = routeState.section;
   const sectionMeta = SECTION_META[activeSection];
 
-  // Keep browser tab & history title synced with current subpage
   useEffect(() => {
-    const cityLabel = activeCity ? cityDisplayRu(activeCity.city_id, activeCity.display_name) : routeState.cityId.toUpperCase();
+    const cityLabel = activeCity
+      ? cityDisplayRu(activeCity.city_id, activeCity.display_name)
+      : routeState.cityId.toUpperCase();
     let pageTitle = sectionMeta.title;
     if (activeSection === "routes" && routeState.routeId) {
       pageTitle = `Маршрут ${routeState.routeId}`;
+    } else if (activeSection === "stops" && routeState.stopId) {
+      pageTitle = `Остановка ${routeState.stopId}`;
     } else if (activeSection === "carriers" && routeState.carriersTab === "health") {
       pageTitle = "Здоровье DWH и формулы";
     }
     document.title = `${pageTitle} — ${cityLabel} · TransitPulse`;
-  }, [activeCity, activeSection, routeState.cityId, routeState.routeId, routeState.carriersTab, sectionMeta.title]);
+  }, [
+    activeCity,
+    activeSection,
+    routeState.cityId,
+    routeState.routeId,
+    routeState.stopId,
+    routeState.carriersTab,
+    sectionMeta.title,
+  ]);
 
   const handleSelectCity = useCallback(
     (nextCityId: string) => {
@@ -132,8 +151,10 @@ export function App() {
         cityId: nextCityId,
         routeId: null,
         directionId: null,
+        stopId: null,
         operator: null,
         segmentKey: null,
+        search: "",
         lat: null,
         lon: null,
         mode: nextCity && prev.mode && !nextCity.modes.includes(prev.mode) ? null : prev.mode,
@@ -147,8 +168,10 @@ export function App() {
       navigate((prev) => ({
         ...prev,
         section: sec,
-        routeId: sec === "routes" ? null : null,
+        routeId: null,
         directionId: null,
+        stopId: null,
+        search: prev.section === sec ? prev.search : "",
         carriersTab: sec === "carriers" ? prev.carriersTab : "sla",
       }));
     },
@@ -162,6 +185,8 @@ export function App() {
         section: "routes",
         routeId,
         directionId,
+        stopId: null,
+        search: prev.section === "routes" ? prev.search : "",
       }));
     },
     [navigate],
@@ -173,6 +198,28 @@ export function App() {
       section: "routes",
       routeId: null,
       directionId: null,
+    }));
+  }, [navigate]);
+
+  const handleOpenStop = useCallback(
+    (stopId: string) => {
+      navigate((prev) => ({
+        ...prev,
+        section: "stops",
+        stopId,
+        routeId: null,
+        directionId: null,
+        search: prev.section === "stops" ? prev.search : "",
+      }));
+    },
+    [navigate],
+  );
+
+  const handleCloseStop = useCallback(() => {
+    navigate((prev) => ({
+      ...prev,
+      section: "stops",
+      stopId: null,
     }));
   }, [navigate]);
 
@@ -221,6 +268,8 @@ export function App() {
         section: "routes",
         routeId: null,
         directionId: null,
+        stopId: null,
+        search: "",
         operator: operatorName,
       }));
     },
@@ -243,9 +292,12 @@ export function App() {
   }, []);
 
   const showModeFilter =
-    sectionMeta.showModeFilter && !(activeSection === "carriers" && routeState.carriersTab === "health");
+    sectionMeta.showModeFilter &&
+    !(activeSection === "carriers" && routeState.carriersTab === "health") &&
+    !(activeSection === "stops" && routeState.stopId !== null) &&
+    !(activeSection === "routes" && routeState.routeId !== null);
 
-  const pageTransitionKey = `${routeState.cityId}:${routeState.section}:${routeState.routeId ?? "list"}:${routeState.carriersTab}`;
+  const pageTransitionKey = `${routeState.cityId}:${routeState.section}:${routeState.routeId ?? routeState.stopId ?? "list"}:${routeState.carriersTab}`;
 
   return (
     <div className="min-h-screen bg-[var(--md-surface)] text-[var(--md-on-surface)]" data-hue={sectionMeta.hue}>
@@ -266,7 +318,6 @@ export function App() {
       <div className="lg:pl-72">
         {/* M3 Expressive Top App Bar with subtle Horizon Arc ambient light */}
         <header className="sticky top-0 z-20 overflow-hidden border-b border-[#0D1626]/7 bg-[var(--md-surface)]/85 backdrop-blur-xl">
-          {/* Subtle 3-pass M3E / Google AI Era Horizon Arc accent */}
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-x-0 top-0 h-[3px] opacity-90"
@@ -395,10 +446,28 @@ export function App() {
                   onChangeGradeFilter={(g: ReliabilityGrade | null) => navigate({ grade: g })}
                   searchQuery={routeState.search}
                   onChangeSearchQuery={(q: string) => navigate({ search: q }, { replace: true })}
+                  includeUnobserved={routeState.includeUnobserved}
+                  onToggleIncludeUnobserved={(next: boolean) => navigate({ includeUnobserved: next })}
                   initialOperatorFilter={routeState.operator}
                   onClearOperatorFilter={() => navigate({ operator: null })}
                   onDataSource={handleDataSource}
                   onOpenBottleneck={handleOpenBottleneck}
+                  onOpenStop={handleOpenStop}
+                />
+              )}
+              {activeSection === "stops" && (
+                <StopsPage
+                  cityId={activeCity.city_id}
+                  mode={routeState.mode}
+                  selectedStopId={routeState.stopId}
+                  onSelectStop={handleOpenStop}
+                  onCloseStop={handleCloseStop}
+                  searchQuery={routeState.search}
+                  onChangeSearchQuery={(q: string) => navigate({ search: q }, { replace: true })}
+                  includeUnobserved={routeState.includeUnobserved}
+                  onToggleIncludeUnobserved={(next: boolean) => navigate({ includeUnobserved: next })}
+                  onOpenRoute={handleOpenRoute}
+                  onDataSource={handleDataSource}
                 />
               )}
               {activeSection === "bottlenecks" && (
@@ -414,6 +483,7 @@ export function App() {
                   onSelectSegment={handleSelectBottleneck}
                   onDataSource={handleDataSource}
                   onOpenRoute={handleOpenRoute}
+                  onOpenStop={handleOpenStop}
                 />
               )}
               {activeSection === "location" && (
@@ -425,6 +495,7 @@ export function App() {
                   onChangeLocation={(lat, lon, radiusM, replace) =>
                     navigate({ lat, lon, radiusM }, { replace })
                   }
+                  onOpenStop={handleOpenStop}
                   onDataSource={handleDataSource}
                 />
               )}

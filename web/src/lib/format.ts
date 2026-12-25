@@ -36,6 +36,22 @@ export const MODE_META: Record<
     border: "border-violet-200",
     text: "text-violet-700",
   },
+  rail: {
+    label: "Железная дорога",
+    short: "ЖД",
+    color: "#4F46E5",
+    bg: "bg-indigo-50",
+    border: "border-indigo-200",
+    text: "text-indigo-700",
+  },
+  ferry: {
+    label: "Водный транспорт",
+    short: "Паром",
+    color: "#0284C7",
+    bg: "bg-sky-50",
+    border: "border-sky-200",
+    text: "text-sky-700",
+  },
   other: {
     label: "Прочее",
     short: "Пр.",
@@ -176,4 +192,17 @@ export function cityDisplayRu(cityId: string, fallback: string): string {
   if (cityId === "spb") return "Санкт-Петербург";
   if (cityId === "tampere") return "Тампере";
   return fallback;
+}
+
+export const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+export const TILE_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+
+export function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+export function wheelchairLabelRu(code: number | null | undefined): string | null {
+  if (code === 1) return "Доступна для маломобильных";
+  if (code === 2) return "Без пандуса";
+  return null;
 }

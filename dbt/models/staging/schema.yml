@@ -16,6 +16,10 @@ models:
         tests: [not_null]
       - name: length_m
         tests: [not_null]
+      - name: is_circular
+        tests: [not_null]
+      - name: is_primary
+        tests: [not_null]
 
   - name: route_stops
     description: "Позиции остановок на 1D-линейке маршрута (0.0..1.0)"

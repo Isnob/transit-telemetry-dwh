@@ -26,10 +26,13 @@ from src.api.schemas import (
     PipelineHealthResponse,
     RouteDetailResponse,
     RoutesListResponse,
+    StopDetailResponse,
+    StopsListResponse,
 )
 from src.config import BASE_DIR
 
 FRONTEND_DIST_DIR = BASE_DIR / "web" / "dist"
+ModeQuery = Annotated[Literal["bus", "tram", "trolley", "metro", "rail", "ferry"] | None, Query()]
 
 
 @lru_cache(maxsize=1)
@@ -46,10 +49,11 @@ def create_app(repo: AnalyticsRepository | None = None) -> FastAPI:
     app = FastAPI(
         title="TransitPulse Analytics API",
         description=(
-            "Multi-city public transit reliability, corridor bottleneck, gross-contract SLA, "
-            "and spatial `/location-score` API over live Apache Iceberg + Trino Gold DWH."
+            "Multi-city public transit reliability, stop arrival & direction statistics, "
+            "corridor bottleneck, gross-contract SLA, and spatial `/location-score` API "
+            "over live Apache Iceberg + Trino Gold DWH."
         ),
-        version="2.1.0",
+        version="2.2.0",
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
     )
@@ -85,7 +89,7 @@ def create_app(repo: AnalyticsRepository | None = None) -> FastAPI:
     def overview(
         active_repo: RepoDep,
         city_id: str = Query("spb", description="Идентификатор города (spb, tampere)"),
-        mode: Literal["bus", "tram", "trolley", "metro", "rail", "ferry"] | None = Query(None),
+        mode: ModeQuery = None,
         day_type: Literal["weekday", "weekend"] | None = Query(None),
     ):
         try:
@@ -97,11 +101,12 @@ def create_app(repo: AnalyticsRepository | None = None) -> FastAPI:
     def routes(
         active_repo: RepoDep,
         city_id: str = Query("spb"),
-        mode: Literal["bus", "tram", "trolley", "metro", "rail", "ferry"] | None = Query(None),
+        mode: ModeQuery = None,
         grade: Literal["A", "B", "C", "D", "F"] | None = Query(None),
         operator: str | None = Query(None, max_length=120),
         search: str | None = Query(None, max_length=80),
         direction_id: int | None = Query(None, ge=0, le=1),
+        include_unobserved: bool = Query(False, description="Включать маршруты GTFS без накопленных интервалов"),
         sort_by: Literal[
             "reliability_score",
             "ewt_min",
@@ -114,7 +119,8 @@ def create_app(repo: AnalyticsRepository | None = None) -> FastAPI:
             "route_short_name",
         ] = Query("reliability_score"),
         sort_dir: Literal["asc", "desc"] = Query("asc"),
-        limit: int = Query(100, ge=1, le=500),
+        limit: int = Query(300, ge=1, le=2000),
+        offset: int = Query(0, ge=0),
     ):
         try:
             return active_repo.list_routes(
@@ -124,9 +130,11 @@ def create_app(repo: AnalyticsRepository | None = None) -> FastAPI:
                 operator=operator,
                 search=search,
                 direction_id=direction_id,
+                include_unobserved=include_unobserved,
                 sort_by=sort_by,
                 sort_dir=sort_dir,
                 limit=limit,
+                offset=offset,
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -143,11 +151,58 @@ def create_app(repo: AnalyticsRepository | None = None) -> FastAPI:
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    @app.get("/api/v1/stops", response_model=StopsListResponse, tags=["Stops"])
+    def stops(
+        active_repo: RepoDep,
+        city_id: str = Query("spb"),
+        mode: ModeQuery = None,
+        search: str | None = Query(None, max_length=80),
+        include_unobserved: bool = Query(False, description="Включать остановки GTFS без накопленных GPS-интервалов"),
+        sort_by: Literal[
+            "actual_departures_per_hour_peak",
+            "actual_departures_per_hour_day",
+            "actual_departures_per_hour_avg",
+            "routes_cnt",
+            "directions_cnt",
+            "stop_ewt_min",
+            "stop_adherence_pct",
+            "valid_headways_cnt",
+            "stop_name",
+        ] = Query("actual_departures_per_hour_peak"),
+        sort_dir: Literal["asc", "desc"] = Query("desc"),
+        limit: int = Query(200, ge=1, le=2000),
+        offset: int = Query(0, ge=0),
+    ):
+        try:
+            return active_repo.list_stops(
+                city_id=city_id,
+                mode=mode,
+                search=search,
+                include_unobserved=include_unobserved,
+                sort_by=sort_by,
+                sort_dir=sort_dir,
+                limit=limit,
+                offset=offset,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/v1/stops/{stop_id}", response_model=StopDetailResponse, tags=["Stops"])
+    def stop_detail(
+        stop_id: str,
+        active_repo: RepoDep,
+        city_id: str = Query("spb"),
+    ):
+        try:
+            return active_repo.get_stop_detail(city_id=city_id, stop_id=stop_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
     @app.get("/api/v1/bottlenecks", response_model=BottlenecksResponse, tags=["Corridors"])
     def bottlenecks(
         active_repo: RepoDep,
         city_id: str = Query("spb"),
-        mode: Literal["bus", "tram", "trolley", "metro", "rail", "ferry"] | None = Query(None),
+        mode: ModeQuery = None,
         bottleneck_class: Literal["chronic_bottleneck", "erratic_congestion", "moderate_slowdown", "free_flow"] | None = Query(None),
         min_trips: int = Query(5, ge=1, le=500),
         search: str | None = Query(None, max_length=80),
@@ -160,7 +215,7 @@ def create_app(repo: AnalyticsRepository | None = None) -> FastAPI:
             "trips_cnt",
         ] = Query("severity_score"),
         sort_dir: Literal["asc", "desc"] = Query("desc"),
-        limit: int = Query(120, ge=1, le=300),
+        limit: int = Query(120, ge=1, le=500),
     ):
         try:
             return active_repo.list_bottlenecks(
@@ -194,7 +249,7 @@ def create_app(repo: AnalyticsRepository | None = None) -> FastAPI:
         active_repo: RepoDep,
         city_id: str = Query("spb"),
         sla_target_pct: float = Query(85.0, ge=60.0, le=99.0),
-        mode: Literal["bus", "tram", "trolley", "metro", "rail", "ferry"] | None = Query(None),
+        mode: ModeQuery = None,
     ):
         try:
             return active_repo.list_operators(city_id=city_id, sla_target_pct=sla_target_pct, mode=mode)

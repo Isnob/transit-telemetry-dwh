@@ -1,4 +1,4 @@
-"""Pure transit engineering & reliability math shared between DWH verification, demo synthesis, and FastAPI."""
+"""Pure transit engineering & reliability math shared between DWH verification and FastAPI."""
 
 from __future__ import annotations
 
@@ -174,6 +174,31 @@ def pedestrian_distance_weight(distance_m: float, radius_m: float) -> float:
     return max(0.0, 1.0 - (max(0.0, distance_m) / radius_m) ** 1.5)
 
 
+def parse_encoded_route_supply(encoded: str | None) -> list[dict[str, float | int | str]]:
+    """Разбирает компактную строку `mode|route_id|short_name|dir|act_peak|sched_peak;...` из mart_stop_accessibility."""
+    if not encoded:
+        return []
+    parsed: list[dict[str, float | int | str]] = []
+    for raw_item in encoded.split(";"):
+        parts = raw_item.strip().split("|")
+        if len(parts) < 6:
+            continue
+        try:
+            parsed.append(
+                {
+                    "transport_mode": parts[0].strip() or "bus",
+                    "route_id": parts[1].strip(),
+                    "route_short_name": parts[2].strip(),
+                    "direction_id": int(parts[3]),
+                    "act_peak": float(parts[4]),
+                    "sched_peak": float(parts[5]),
+                }
+            )
+        except ValueError:
+            continue
+    return parsed
+
+
 def compute_location_score(
     lat: float,
     lon: float,
@@ -190,7 +215,7 @@ def compute_location_score(
       4. Прозрачный скор 0–100: 50% эффективная фактическая частота + 25% разнообразие сети и рельсовый бонус + 25% надёжность.
     """
     nearby: list[dict] = []
-    # Дедупликация по уникальному маршруту: храним лучший (ближайший) вклад маршрута
+    # Дедупликация по уникальному маршруту (mode + route_id): храним лучший (ближайший) вклад маршрута
     route_best_actual: dict[str, float] = {}
     route_best_sched: dict[str, float] = {}
     route_modes: dict[str, str] = {}
@@ -222,19 +247,42 @@ def compute_location_score(
         adh = s.get("stop_adherence_pct")
         bunch = s.get("stop_bunching_rate_pct")
 
-        # Распределяем частоту остановки на уникальные маршруты, чтобы несколько остановок одного маршрута не давали 2x-3x
-        route_count = max(1, len(routes))
-        per_route_act = (act_peak / route_count) * weight
-        per_route_sched = (sched_peak / route_count) * weight
-        primary_mode = modes[0] if modes else "bus"
+        encoded_routes = parse_encoded_route_supply(s.get("route_supply_encoded"))
+        if encoded_routes:
+            # Точная дедупликация по (transport_mode, route_id): если оба направления делят одну платформу,
+            # берём максимум по направлению, чтобы одноплатформенная и двухплатформенная остановки были эквивалентны.
+            per_stop_route_act: dict[str, float] = {}
+            per_stop_route_sched: dict[str, float] = {}
+            per_stop_route_mode: dict[str, str] = {}
+            for item in encoded_routes:
+                rmode = str(item["transport_mode"])
+                rid = str(item["route_id"])
+                modes_seen.add(rmode)
+                key = f"{rmode}:{rid}"
+                per_stop_route_mode[key] = rmode
+                per_stop_route_act[key] = max(per_stop_route_act.get(key, 0.0), float(item["act_peak"]) * weight)
+                per_stop_route_sched[key] = max(per_stop_route_sched.get(key, 0.0), float(item["sched_peak"]) * weight)
 
-        for rname in routes or [f"stop:{s['stop_id']}"]:
-            key = f"{primary_mode}:{rname}"
-            if per_route_act > route_best_actual.get(key, 0.0):
-                route_best_actual[key] = per_route_act
-            if per_route_sched > route_best_sched.get(key, 0.0):
-                route_best_sched[key] = per_route_sched
-            route_modes[key] = primary_mode
+            for key, rmode in per_stop_route_mode.items():
+                if per_stop_route_act[key] > route_best_actual.get(key, 0.0):
+                    route_best_actual[key] = per_stop_route_act[key]
+                if per_stop_route_sched[key] > route_best_sched.get(key, 0.0):
+                    route_best_sched[key] = per_stop_route_sched[key]
+                route_modes[key] = rmode
+        else:
+            # Fallback для агрегированных строк без детальной разбивки по маршрутам
+            route_count = max(1, len(routes))
+            per_route_act = (act_peak / route_count) * weight
+            per_route_sched = (sched_peak / route_count) * weight
+            primary_mode = modes[0] if modes else "bus"
+
+            for rname in routes or [f"stop:{s['stop_id']}"]:
+                key = f"{primary_mode}:{rname}"
+                if per_route_act > route_best_actual.get(key, 0.0):
+                    route_best_actual[key] = per_route_act
+                if per_route_sched > route_best_sched.get(key, 0.0):
+                    route_best_sched[key] = per_route_sched
+                route_modes[key] = primary_mode
 
         supply_w = weight * max(1.0, act_peak)
         if adh is not None:

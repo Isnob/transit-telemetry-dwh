@@ -1,26 +1,13 @@
 -- Узкие перегоны: свободный поток (P15), медиана (P50), хвост заторов (P90), TTI, BTI, пик/внепик и геометрия (Trino SQL)
-WITH ranked_tracks AS (
-    SELECT
-        city_id,
-        route_id,
-        direction_id,
-        shape_id,
-        length_m,
-        ROW_NUMBER() OVER (
-            PARTITION BY city_id, route_id, direction_id
-            ORDER BY length_m DESC, shape_id ASC
-        ) AS rn
-    FROM {{ ref('route_tracks') }}
-),
-main_tracks AS (
+WITH main_tracks AS (
     SELECT
         city_id,
         route_id,
         direction_id,
         shape_id,
         length_m
-    FROM ranked_tracks
-    WHERE rn = 1
+    FROM {{ ref('route_tracks') }}
+    WHERE is_primary
 ),
 ordered_route_stops AS (
     SELECT
@@ -115,9 +102,9 @@ aggregated AS (
         ROUND(AVG(seg.to_stop_pos), 4) AS to_stop_pos,
         COUNT(*) AS trips_cnt,
         ROUND(AVG(seg.dist_m)) AS dist_m,
-        ROUND(approx_percentile(CAST(seg.travel_sec AS DOUBLE), 0.15)) AS free_flow_travel_sec,
-        ROUND(approx_percentile(CAST(seg.travel_sec AS DOUBLE), 0.50)) AS median_travel_sec,
-        ROUND(approx_percentile(CAST(seg.travel_sec AS DOUBLE), 0.90)) AS p90_travel_sec,
+        ROUND(approx_percentile(CAST(seg.travel_sec AS DOUBLE), 0.15)) AS raw_p15_travel_sec,
+        ROUND(approx_percentile(CAST(seg.travel_sec AS DOUBLE), 0.50)) AS raw_p50_travel_sec,
+        ROUND(approx_percentile(CAST(seg.travel_sec AS DOUBLE), 0.90)) AS raw_p90_travel_sec,
         ROUND(approx_percentile(seg.speed_kmh, 0.85), 1) AS free_flow_speed_kmh,
         ROUND(approx_percentile(seg.speed_kmh, 0.50), 1) AS median_speed_kmh,
         ROUND(approx_percentile(CASE WHEN seg.is_peak THEN seg.speed_kmh END, 0.50), 1) AS peak_median_speed_kmh,
@@ -149,16 +136,45 @@ aggregated AS (
         s_to.stop_lat,
         s_to.stop_lon
 ),
+monotonic_quantiles AS (
+    SELECT
+        a.city_id,
+        a.route_id,
+        a.route_short_name,
+        a.transport_mode,
+        a.operator_name,
+        a.direction_id,
+        a.from_stop_id,
+        a.from_stop_name,
+        a.from_lat,
+        a.from_lon,
+        a.from_stop_pos,
+        a.to_stop_id,
+        a.to_stop_name,
+        a.to_lat,
+        a.to_lon,
+        a.to_stop_pos,
+        a.trips_cnt,
+        a.dist_m,
+        a.raw_p15_travel_sec AS free_flow_travel_sec,
+        GREATEST(a.raw_p15_travel_sec, a.raw_p50_travel_sec) AS median_travel_sec,
+        GREATEST(a.raw_p15_travel_sec, a.raw_p50_travel_sec, a.raw_p90_travel_sec) AS p90_travel_sec,
+        a.free_flow_speed_kmh,
+        a.median_speed_kmh,
+        a.peak_median_speed_kmh,
+        a.offpeak_median_speed_kmh
+    FROM aggregated a
+),
 indexed AS (
     SELECT
-        a.*,
-        GREATEST(0.0, a.median_travel_sec - a.free_flow_travel_sec) AS delay_sec_per_trip,
-        ROUND(a.median_travel_sec / NULLIF(a.free_flow_travel_sec, 0.0), 2) AS travel_time_index,
+        m.*,
+        GREATEST(0.0, m.median_travel_sec - m.free_flow_travel_sec) AS delay_sec_per_trip,
+        GREATEST(1.0, ROUND(m.median_travel_sec / NULLIF(m.free_flow_travel_sec, 0.0), 2)) AS travel_time_index,
         ROUND(
-            GREATEST(0.0, a.p90_travel_sec - a.median_travel_sec) / NULLIF(a.median_travel_sec, 0.0),
+            GREATEST(0.0, m.p90_travel_sec - m.median_travel_sec) / NULLIF(m.median_travel_sec, 0.0),
             2
         ) AS buffer_time_index
-    FROM aggregated a
+    FROM monotonic_quantiles m
 )
 SELECT
     i.*,

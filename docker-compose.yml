@@ -193,6 +193,7 @@ services:
     environment:
       AIRFLOW__CORE__LOAD_EXAMPLES: "False"
       AIRFLOW__WEBSERVER__WORKERS: "2"
+      AIRFLOW__SCHEDULER__MIN_FILE_PROCESS_INTERVAL: "60"
       _AIRFLOW_DB_MIGRATE: "true"
       _AIRFLOW_WWW_USER_CREATE: "true"
       _AIRFLOW_WWW_USER_USERNAME: ${AIRFLOW_WWW_USER_USERNAME:?set AIRFLOW_WWW_USER_USERNAME in .env}
@@ -205,6 +206,10 @@ services:
       TRINO_SCHEMA: ${TRINO_SCHEMA:-dwh}
       DBT_TARGET_PATH: /tmp/dbt_target
       DBT_LOG_PATH: /tmp/dbt_logs
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     volumes:
       - ./dags:/opt/airflow/dags
       - ./dbt:/opt/airflow/app/dbt

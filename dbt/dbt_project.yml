@@ -7,10 +7,16 @@ profile: transit_pulse
 model-paths: ["models"]
 test-paths: ["tests"]
 snapshot-paths: ["snapshots"]
+macro-paths: ["macros"]
 
 clean-targets:
   - "target"
   - "dbt_packages"
+
+vars:
+  # Число календарных дней назад от MAX(service_date) на город, пересчитываемых в инкрементальной mart_headways
+  # (1 = вчера + сегодня, т.е. 24–48 ч; +1 дополнительный UTC-день подтягивается для корректного LAG)
+  mart_headways_lookback_days: 1
 
 models:
   transit_pulse:

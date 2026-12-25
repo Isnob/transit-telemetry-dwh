@@ -12,6 +12,8 @@ models:
         tests: [not_null]
       - name: arrival_ts
         tests: [not_null]
+      - name: service_date
+        tests: [not_null]
       - name: actual_headway_sec
         tests: [not_null]
       - name: is_service_break

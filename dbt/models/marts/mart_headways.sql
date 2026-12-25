@@ -1,3 +1,18 @@
+{{
+    config(
+        materialized='incremental',
+        incremental_strategy='partition_overwrite',
+        unique_key=['city_id', 'service_date'],
+        on_schema_change='sync_all_columns',
+        properties={
+            'partitioning': "ARRAY['city_id', 'service_date']",
+        },
+    )
+}}
+
+{%- set lookback_days = get_mart_headways_lookback_days() -%}
+{%- set city_watermarks = get_mart_headways_watermarks(this, lookback_days) if is_incremental() else [] -%}
+
 -- Фактические интервалы между ТС на остановках, сопоставление с планом и классификация аномалий (Trino SQL)
 WITH valid_stops AS (
     SELECT DISTINCT
@@ -33,6 +48,16 @@ ordered_arrivals AS (
        AND vs.stop_id = a.stop_id
     LEFT JOIN {{ source('gtfs_static', 'cities') }} ci
         ON ci.city_id = a.city_id
+    {% if is_incremental() and city_watermarks %}
+    -- Статический предикат по partition-колонкам (city_id, dt) для Iceberg partition pruning + 1 буферный UTC-день для LAG()
+    WHERE (
+        {% for wm in city_watermarks %}
+        (a.city_id = '{{ wm.city_id }}' AND a.dt >= '{{ wm.read_from_utc_dt }}')
+        OR
+        {% endfor %}
+        a.city_id NOT IN ({% for wm in city_watermarks %}'{{ wm.city_id }}'{% if not loop.last %}, {% endif %}{% endfor %})
+    )
+    {% endif %}
 ),
 arrivals_prepared AS (
     SELECT
@@ -56,14 +81,39 @@ arrivals_prepared AS (
     WHERE oa.prev_arrival_ts IS NOT NULL
       -- Отсекаем артефакт дублирующегося рейса одного и того же борта < 3 мин
       AND NOT (oa.vehicle_id = oa.prev_vehicle_id AND (oa.arrival_ts - oa.prev_arrival_ts) < 180)
+      {% if is_incremental() and city_watermarks %}
+      -- Отбрасываем буферный день после расчёта LAG(), пересчитываем только окно [recompute_from_service_date..) и новые города
+      AND (
+          {% for wm in city_watermarks %}
+          (oa.city_id = '{{ wm.city_id }}' AND date_format(at_timezone(from_unixtime(oa.arrival_ts), oa.timezone), '%Y-%m-%d') >= '{{ wm.recompute_from_service_date }}')
+          OR
+          {% endfor %}
+          oa.city_id NOT IN ({% for wm in city_watermarks %}'{{ wm.city_id }}'{% if not loop.last %}, {% endif %}{% endfor %})
+      )
+      {% endif %}
 ),
--- Схлопываем расписание и календарь по уникальным датам из фактов до джойна с прибытиями
+-- Схлопываем расписание и календарь по уникальным датам напрямую из fct_stop_arrivals (без повторного вычисления Window-функций ordered_arrivals)
 observed_dates AS (
     SELECT DISTINCT
-        city_id,
-        arr_date,
-        arr_dow
-    FROM arrivals_prepared
+        a.city_id,
+        date_format(at_timezone(from_unixtime(a.arrival_ts), COALESCE(ci.timezone, 'UTC')), '%Y%m%d') AS arr_date,
+        day_of_week(at_timezone(from_unixtime(a.arrival_ts), COALESCE(ci.timezone, 'UTC'))) AS arr_dow
+    FROM {{ source('transit_facts', 'fct_stop_arrivals') }} a
+    LEFT JOIN {{ source('gtfs_static', 'cities') }} ci
+        ON ci.city_id = a.city_id
+    {% if is_incremental() and city_watermarks %}
+    WHERE (
+        {% for wm in city_watermarks %}
+        (
+            a.city_id = '{{ wm.city_id }}'
+            AND a.dt >= '{{ wm.read_from_utc_dt }}'
+            AND date_format(at_timezone(from_unixtime(a.arrival_ts), COALESCE(ci.timezone, 'UTC')), '%Y-%m-%d') >= '{{ wm.recompute_from_service_date }}'
+        )
+        OR
+        {% endfor %}
+        a.city_id NOT IN ({% for wm in city_watermarks %}'{{ wm.city_id }}'{% if not loop.last %}, {% endif %}{% endfor %})
+    )
+    {% endif %}
 ),
 plan_calendar_eval AS (
     SELECT

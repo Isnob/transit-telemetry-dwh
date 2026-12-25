@@ -140,7 +140,7 @@ services:
       - ./config/trino/catalog:/etc/trino/catalog
       - ./config/trino/jvm.config:/etc/trino/jvm.config:ro
       - ./config/trino/config.properties:/etc/trino/config.properties:ro
-    mem_limit: 3g
+    mem_limit: 4g
 
   spark:
     build:
